@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const esbuild = require(path.resolve('web/node_modules/esbuild'));
@@ -13,6 +14,13 @@ const webDistDest = path.join(androidAssetsDir, 'web-dist');
 
 const cryptoBanner =
   'if (typeof globalThis.crypto === "undefined") { globalThis.crypto = require("crypto").webcrypto; }';
+
+// Diagnostics only: NEXAID_DIAG_SOURCEMAP=1 emits external sourcemaps (no sourceMappingURL comment,
+// so the bundled JS bytes are identical to release) and moves them OUT of the APK assets dir into
+// android-diag-sourcemaps/ before the content hash is computed. Release builds don't set this.
+const diagSourcemap = process.env.NEXAID_DIAG_SOURCEMAP === '1';
+const diagSourcemapDir = path.resolve(rootDir, 'android-diag-sourcemaps');
+const diagOptions = diagSourcemap ? { sourcemap: 'external', sourcesContent: true } : {};
 
 const sharedAlias = {
   bufferutil: path.resolve(rootDir, 'server/node_modules/bufferutil/fallback.js'),
@@ -46,6 +54,40 @@ const splitConnectorsPlugin = {
   },
 };
 
+// nodejs-mobile 18.20.4 for Android is built without ICU, so V8 rejects Unicode property escapes
+// (\p{...} / \P{...}) at compile time ("Invalid regular expression"), which aborts main.cjs before
+// any of our code runs. path-to-regexp 8.x (express 5 -> router 2) declares its parameter-name
+// regexes with \p{ID_Start}/\p{ID_Continue}. Route parameter names in this app are ASCII, so the
+// ASCII subset is equivalent here. The build fails if the expected source text is not found, so a
+// path-to-regexp upgrade that changes it is noticed instead of silently shipping a broken bundle.
+const PATH_TO_REGEXP_REPLACEMENTS = [
+  ['const ID_START = /^[$_\\p{ID_Start}]$/u;', 'const ID_START = /^[$_A-Za-z]$/u;'],
+  ['const ID_CONTINUE = /^[$\\u200c\\u200d\\p{ID_Continue}]$/u;', 'const ID_CONTINUE = /^[$\\u200c\\u200d0-9A-Za-z_]$/u;'],
+  [
+    'const ID = /^[$_\\p{ID_Start}][$\\u200c\\u200d\\p{ID_Continue}]*$/u;',
+    'const ID = /^[$_A-Za-z][$\\u200c\\u200d0-9A-Za-z_]*$/u;',
+  ],
+];
+
+const noIcuPathToRegexpPlugin = {
+  name: 'no-icu-path-to-regexp',
+  setup(build) {
+    build.onLoad({ filter: /[\\/]path-to-regexp[\\/]dist[\\/]index\.js$/ }, async (args) => {
+      let source = await fs.promises.readFile(args.path, 'utf8');
+      for (const [from, to] of PATH_TO_REGEXP_REPLACEMENTS) {
+        if (!source.includes(from)) {
+          throw new Error(`[NexaID] path-to-regexp source changed (${args.path}); expected: ${from}`);
+        }
+        source = source.split(from).join(to);
+      }
+      if (/\\[pP]\{/.test(source)) {
+        throw new Error(`[NexaID] Unicode property escape still present in ${args.path} after patching`);
+      }
+      return { contents: source, loader: 'js' };
+    });
+  },
+};
+
 console.log('[NexaID] Bundling core HTTP/WS server (lazy connectors)...');
 await esbuild.build({
   entryPoints: [path.resolve(rootDir, 'server/src/index.ts')],
@@ -55,11 +97,12 @@ await esbuild.build({
   format: 'cjs',
   minify: true,
   banner: { js: cryptoBanner },
-  outfile: path.join(androidAssetsDir, 'main.cjs'),
+  outfile: path.join(androidAssetsDir, 'main-impl.cjs'),
   external: ['sharp'],
   alias: sharedAlias,
-  plugins: [splitConnectorsPlugin],
+  plugins: [splitConnectorsPlugin, noIcuPathToRegexpPlugin],
   logLevel: 'info',
+  ...diagOptions,
 });
 
 console.log('[NexaID] Bundling Telegram connector chunk...');
@@ -74,7 +117,9 @@ await esbuild.build({
   outfile: path.join(androidAssetsDir, 'connector-telegram.cjs'),
   external: ['sharp'],
   alias: sharedAlias,
+  plugins: [noIcuPathToRegexpPlugin],
   logLevel: 'info',
+  ...diagOptions,
 });
 
 console.log('[NexaID] Bundling WhatsApp connector chunk...');
@@ -89,10 +134,102 @@ await esbuild.build({
   outfile: path.join(androidAssetsDir, 'connector-whatsapp.cjs'),
   external: ['sharp'],
   alias: sharedAlias,
+  plugins: [noIcuPathToRegexpPlugin],
   logLevel: 'info',
+  ...diagOptions,
 });
 
+// Tiny entry loader. The app starts main.cjs; it requires the real bundle and, if that throws while
+// compiling or running its top level (e.g. a SyntaxError that the engine rejects), appends the
+// stack synchronously to the boot log the app shows on its failure screen, then exits 1. Plain
+// ES5-level code only, so the loader itself can't hit the same class of engine incompatibility.
+// Runtime (post-load) uncaught exceptions stay with the server's own handlers in index.ts, which
+// log them to stderr (piped into the same boot log) and keep the server alive.
+const loaderSource = `'use strict';
+function nexaidBootLog(text) {
+  try {
+    var fs = require('fs');
+    var p = require('path');
+    var logPath = process.env.NEXAID_BOOT_LOG || p.join(__dirname, '..', 'node-boot.log');
+    fs.appendFileSync(logPath, '[FATAL] ' + new Date().toISOString() + ' ' + text + '\\n');
+  } catch (_) {}
+}
+function nexaidFatal(kind, err) {
+  var text = kind + ': ' + (err && err.stack ? err.stack : String(err));
+  nexaidBootLog(text);
+  try { process.stderr.write(text + '\\n'); } catch (_) {}
+}
+try {
+  require('./main-impl.cjs');
+} catch (err) {
+  nexaidFatal('Fatal error loading main-impl.cjs', err);
+  process.exit(1);
+}
+`;
+fs.writeFileSync(path.join(androidAssetsDir, 'main.cjs'), loaderSource, 'utf8');
+
+// Guard: the Android engine has no ICU, so any Unicode property escape in a shipped chunk would
+// fail to compile on device. Fail the build here instead of shipping it.
+function findUnicodePropertyEscapes(dir) {
+  const offenders = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.cjs')) continue;
+    const text = fs.readFileSync(path.join(dir, name), 'utf8');
+    // Covers regex literals (\p{L}) and RegExp-constructor strings ("\\p{L}") alike, plus \P{...}.
+    const re = /\\+[pP]\{[^}]*\}/g;
+    let m;
+    while ((m = re.exec(text))) {
+      offenders.push(`${name}@${m.index}: ...${text.slice(Math.max(0, m.index - 60), m.index + 40)}...`);
+      if (offenders.length > 20) break;
+    }
+  }
+  return offenders;
+}
+const propertyEscapes = findUnicodePropertyEscapes(androidAssetsDir);
+if (propertyEscapes.length) {
+  console.error('[NexaID] Unicode property escapes found in Android bundle (unsupported without ICU):');
+  for (const o of propertyEscapes) console.error('  ' + o);
+  process.exit(1);
+}
+console.log('[NexaID] No Unicode property escapes in Android .cjs chunks.');
+
+if (diagSourcemap) {
+  fs.rmSync(diagSourcemapDir, { recursive: true, force: true });
+  fs.mkdirSync(diagSourcemapDir, { recursive: true });
+  for (const name of fs.readdirSync(androidAssetsDir)) {
+    if (name.endsWith('.cjs.map')) {
+      fs.renameSync(path.join(androidAssetsDir, name), path.join(diagSourcemapDir, name));
+    }
+  }
+  console.log(`[NexaID] Diagnostic sourcemaps written to ${diagSourcemapDir}`);
+}
+
+// Content hash of every bundled file (sorted relative path + bytes). The Android runtime compares
+// this (together with the APK versionCode/install time) against what it last extracted to filesDir,
+// so any rebuilt main.cjs/connector chunk/web asset is re-extracted after an APK update.
+function hashDirectory(dir) {
+  const hash = createHash('sha256');
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        hash.update(path.relative(dir, full).split(path.sep).join('/'));
+        hash.update('\0');
+        hash.update(fs.readFileSync(full));
+        hash.update('\0');
+      }
+    }
+  };
+  walk(dir);
+  return hash.digest('hex');
+}
+
 const pkg = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf8'));
-fs.writeFileSync(path.join(androidAssetsDir, 'version.txt'), String(pkg.version || '1.0.0'), 'utf8');
+const contentHash = hashDirectory(androidAssetsDir);
+const bundleVersion = `${pkg.version || '1.0.0'}+${contentHash.slice(0, 16)}`;
+fs.writeFileSync(path.join(androidAssetsDir, 'version.txt'), bundleVersion, 'utf8');
+console.log(`[NexaID] Bundle version: ${bundleVersion}`);
 
 console.log('[NexaID] Android embedded bundle generated cleanly.');

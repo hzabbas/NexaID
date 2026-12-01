@@ -1,12 +1,34 @@
-name: Android ARM64 Diagnostic
+name: Android Emulator Diagnostic
+
+# Runs the release APK on an x86_64 emulator with KVM on ubuntu-latest.
+# (macos-15 arm64 runners have no nested virtualization / HVF, and the default ubuntu
+# image runs out of disk without cleanup.) Uses the same nodejs-mobile build as release,
+# with an extra x86_64 split APK built only for this job via -Pnexaid.extraAbis=x86_64.
 
 on:
   workflow_dispatch:
 
 jobs:
-  arm64-diag:
-    runs-on: macos-15
+  emulator-diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/node_modules /opt/ghc /usr/local/.ghcup \
+            /usr/local/share/boost /usr/local/share/powershell /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL /usr/local/julia* /opt/az "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -20,7 +42,7 @@ jobs:
 
       - name: Install Android NDK, CMake, and Platform 35
         run: |
-          export ANDROID_HOME="$HOME/Library/Android/sdk"
+          export ANDROID_HOME=/usr/local/lib/android/sdk
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
@@ -32,7 +54,8 @@ jobs:
           npm ci
           npm --prefix server ci
           npm --prefix web ci
-          npm run build:android-bundle
+          NEXAID_DIAG_SOURCEMAP=1 npm run build:android-bundle
+          ls -la android-diag-sourcemaps || true
 
       - name: Download nodejs-mobile v18.20.4 Android binaries
         run: |
@@ -42,33 +65,154 @@ jobs:
             -o /tmp/nodejs-mobile-android.zip
           unzip -q /tmp/nodejs-mobile-android.zip -d android/app/libs/libnode
           rm -f /tmp/nodejs-mobile-android.zip
+          ls android/app/libs/libnode/bin
 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
-      - name: Build Release APKs
+      - name: Build Release APKs (incl. x86_64 for the emulator)
         working-directory: android
-        run: gradle assembleRelease --no-daemon
+        run: gradle assembleRelease --no-daemon -Pnexaid.extraAbis=x86_64
 
-      - name: Run arm64-v8a Release APK on Android Emulator
+      - name: Write diagnostic scripts
+        run: |
+          mkdir -p /tmp/diag
+          # Resolves "main.cjs:LINE:COL" (and connector chunks) positions in a text file via the
+          # external sourcemaps built above. Small inline VLQ decoder, no extra deps.
+          cat > /tmp/diag/resolve-stack.cjs <<'JS'
+          const fs = require('fs'), path = require('path');
+          const [, , logPath, mapDir] = process.argv;
+          const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          function decodeMappings(map) {
+            const lines = []; let src = 0, sl = 0, sc = 0, nm = 0;
+            for (const lineStr of map.mappings.split(';')) {
+              const segs = []; let gc = 0;
+              for (const seg of lineStr.split(',')) {
+                if (!seg) continue;
+                const vals = []; let v = 0, shift = 0;
+                for (const ch of seg) {
+                  const d = B64.indexOf(ch); v += (d & 31) << shift;
+                  if (d & 32) { shift += 5; } else { vals.push(v & 1 ? -(v >> 1) : v >> 1); v = 0; shift = 0; }
+                }
+                gc += vals[0];
+                if (vals.length >= 4) { src += vals[1]; sl += vals[2]; sc += vals[3]; if (vals.length >= 5) nm += vals[4];
+                  segs.push([gc, src, sl, sc, vals.length >= 5 ? nm : -1]); }
+              }
+              lines.push(segs);
+            }
+            return lines;
+          }
+          const cache = {};
+          function lookup(file, line, col) {
+            const mp = path.join(mapDir, file + '.map');
+            if (!fs.existsSync(mp)) return null;
+            if (!cache[file]) { const m = JSON.parse(fs.readFileSync(mp, 'utf8')); cache[file] = { m, lines: decodeMappings(m) }; }
+            const { m, lines } = cache[file]; const segs = lines[line - 1] || []; let best = null;
+            for (const s of segs) { if (s[0] <= col - 1) best = s; else break; }
+            if (!best) return null;
+            return `${m.sources[best[1]]}:${best[2] + 1}:${best[3] + 1}${best[4] >= 0 ? ' (' + m.names[best[4]] + ')' : ''}`;
+          }
+          const text = fs.readFileSync(logPath, 'utf8'); const seen = new Set();
+          for (const mt of text.matchAll(/((?:main-impl|main|connector-[a-z]+)\.cjs):(\d+):(\d+)/g)) {
+            const key = mt[0]; if (seen.has(key)) continue; seen.add(key);
+            console.log(`${key}  ->  ${lookup(mt[1], +mt[2], +mt[3]) || '(no mapping)'}`);
+          }
+          if (!seen.size) console.log('(no main.cjs:LINE:COL positions found in log)');
+          JS
+
+          cat > /tmp/diag/run.sh <<'SH'
+          #!/usr/bin/env bash
+          # Single script so multi-line logic works (the emulator action runs each script line via sh -c).
+          set -u
+          PKG=com.abbashz.nexaid
+          FILES=/data/data/$PKG/files
+          OUT=/tmp/diag/out; mkdir -p "$OUT"
+
+          echo "=== ADB ROOT (google_apis image allows it; release APK is not debuggable so run-as fails) ==="
+          adb root || true
+          adb wait-for-device
+          sleep 3
+          adb shell id || true
+
+          adb logcat -c || true
+          adb install -r android/app/build/outputs/apk/release/app-x86_64-release.apk
+          adb shell am start -n $PKG/.MainActivity
+          adb forward tcp:4000 tcp:4000
+
+          HEALTH_CODE=000
+          for i in $(seq 1 45); do
+            HEALTH_CODE=$(curl -s -o /tmp/diag/out/health.body -w '%{http_code}' --max-time 3 http://127.0.0.1:4000/api/health || true)
+            if [ "$HEALTH_CODE" = "200" ]; then echo "HEALTH_OK after ~$((i*2))s"; break; fi
+            sleep 2
+          done
+          echo "=== HEALTH RESULT: HTTP $HEALTH_CODE ==="
+          cat /tmp/diag/out/health.body 2>/dev/null || true; echo
+
+          echo "=== PIDS ==="
+          adb shell ps -A | grep nexaid || echo "NO_PROCESS"
+
+          catf() {
+            echo "=== FILE: $1 ==="
+            adb shell "cat $FILES/$1" 2>&1 | head -c 60000 || true
+            echo
+          }
+          catf node-status.txt
+          catf node-boot.log
+          catf node-boot.prev.log
+          catf node-exit.log
+          echo "=== FILES LISTING ==="
+          adb shell "ls -la $FILES $FILES/nodejs-project" 2>&1 | head -n 60 || true
+          echo "=== nodejs-project/version.txt ==="
+          adb shell "cat $FILES/nodejs-project/version.txt" 2>&1 || true; echo
+          adb shell "cat $FILES/node-boot.log $FILES/node-boot.prev.log" > "$OUT/bootlogs.txt" 2>&1 || true
+
+          echo "=== EXIT INFO ==="
+          adb shell dumpsys activity exit-info $PKG | head -n 80 || true
+
+          adb logcat -d -v time > "$OUT/logcat-full.txt" 2>&1 || true
+          echo "=== LOGCAT nodejs:* NEXAID-NODE:* (full) ==="
+          adb logcat -d -v time -s nodejs:* NEXAID-NODE:* 2>&1 | cut -c1-4000 | head -n 600 | tee "$OUT/logcat-node.txt" || true
+          echo "=== LOGCAT main.cjs|Error|throw context (limited) ==="
+          grep -a -A40 -i "main.cjs\|Error\|throw" "$OUT/logcat-full.txt" | grep -av "StrictMode\|SemanticLocation\|RecoverySnapshotStorage\|libcore.io" | cut -c1-1500 | head -n 400 || true
+          echo "=== LOGCAT existing filter ==="
+          grep -aE "NEXAID-NODE|nodejs|AndroidRuntime|FATAL|libc|DEBUG|chromium|System.err|nexaid|linker|dlopen" "$OUT/logcat-full.txt" | grep -av "Access denied finding property" | cut -c1-1500 | tail -n 150 || true
+
+          echo "=== main.cjs source at reported positions (minified, +/-300 chars) ==="
+          grep -ahoE "main(-impl)?\.cjs:[0-9]+:[0-9]+" "$OUT/logcat-node.txt" "$OUT/bootlogs.txt" 2>/dev/null | sort -u | head -n 5 | while IFS=: read -r F L C; do
+            echo "--- $F:$L:$C ---"
+            adb shell "sed -n ${L}p $FILES/nodejs-project/$F" 2>/dev/null | cut -c$(( C>300 ? C-300 : 1 ))-$(( C+300 )) || true
+          done
+          echo "=== STACK -> server/src (sourcemap) ==="
+          cat "$OUT/logcat-node.txt" "$OUT/bootlogs.txt" > "$OUT/combined.txt" 2>/dev/null || true
+          node /tmp/diag/resolve-stack.cjs "$OUT/combined.txt" android-diag-sourcemaps 2>&1 | head -n 60 || true
+
+          if [ "$HEALTH_CODE" != "200" ]; then
+            echo "::error::NexaID health check never returned 200 (last code: $HEALTH_CODE) after ~90s"
+            exit 1
+          fi
+          echo "DIAG PASSED: health 200"
+          SH
+          chmod +x /tmp/diag/run.sh
+          sed -n '1,5p' /tmp/diag/run.sh
+
+      - name: Run x86_64 Release APK on Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
-          arch: arm64-v8a
+          arch: x86_64
           profile: pixel_6
+          disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: |
-            adb logcat -c
-            adb install -r android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
-            adb shell am start -n com.abbashz.nexaid/.MainActivity
-            sleep 12
-            echo "=== PIDS ==="
-            adb shell ps -A | grep nexaid || echo "NO_PROCESS"
-            echo "=== HEALTH CHECK ==="
-            adb shell "curl -sS -i http://127.0.0.1:4000/api/health || true"
-            echo "=== BOOT LOG FILE ==="
-            adb shell "run-as com.abbashz.nexaid cat files/node-boot.log 2>/dev/null || true"
-            echo "=== LOGCAT ==="
-            adb logcat -d -v time | grep -E "NEXAID-NODE|AndroidRuntime|FATAL|libc|DEBUG|chromium|System.err|nexaid|linker|dlopen" | tail -n 150 || true
+          script: bash /tmp/diag/run.sh
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-diag
+          path: |
+            /tmp/diag/out
+            android-diag-sourcemaps
+          if-no-files-found: warn
