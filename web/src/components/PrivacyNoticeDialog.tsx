@@ -33,14 +33,20 @@ export function PrivacyNoticeDialog({ open, onClose }: PrivacyNoticeDialogProps)
     >
       <div className="dialog-inner">
         <div className="dialog-header">
-          <h1 id="privacy-dialog-title" className="dialog-title">
-            Session Safety &amp; Zero-Storage Design
-          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <img src="/logo.png" alt="" className="brand-logo" style={{ width: 38, height: 38 }} />
+            <div>
+              <h1 id="privacy-dialog-title" className="dialog-title">
+                NexaID · About &amp; Safety
+              </h1>
+              <span className="dev-signature">Developed by Abbas Hz</span>
+            </div>
+          </div>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={onClose}
-            aria-label="Close privacy dialog"
+            aria-label="Close about and safety dialog"
           >
             <X size={16} aria-hidden="true" />
           </button>
@@ -53,24 +59,24 @@ export function PrivacyNoticeDialog({ open, onClose }: PrivacyNoticeDialogProps)
             display: 'grid',
             gap: '0.65rem',
             color: 'var(--text-secondary)',
-            fontSize: '0.92rem',
+            fontSize: '0.91rem',
           }}
         >
           <li>
-            <strong>Real-time only:</strong> Target phone numbers, names, avatars, and bios are
-            streamed directly to your browser and are never saved in a database.
+            <strong>On-device / Real-time only:</strong> Target phone numbers, names, avatars, and
+            bios are displayed in real time and never written to any external database.
           </li>
           <li>
             <strong>Your own sessions:</strong> Lookups run strictly through the Telegram and
-            WhatsApp sessions you explicitly authorize.
+            WhatsApp sessions you authorize yourself.
           </li>
           <li>
-            <strong>Safety rate limits:</strong> NexaID caps usage at 15 lookups per 24 hours with
-            a cooldown between queries to help protect your accounts from anti-spam triggers.
+            <strong>Anti-spam guardrails:</strong> Enforces a 15 lookups / 24h cap with a 3-second
+            cooldown to help protect your accounts.
           </li>
           <li>
-            <strong>Clean teardown:</strong> Telegram contacts imported temporarily for a lookup are
-            deleted immediately, and clicking <em>Disconnect</em> logs out and wipes session data.
+            <strong>Clean cleanup:</strong> Temporary Telegram contacts are removed immediately
+            after lookup, and <em>Disconnect</em> logs out and wipes session files.
           </li>
         </ul>
 

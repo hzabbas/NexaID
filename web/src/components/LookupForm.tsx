@@ -40,13 +40,12 @@ export function LookupForm({
   };
 
   return (
-    <section className="glass-panel lookup-panel" aria-labelledby="lookup-heading">
+    <section className="lookup-panel" aria-labelledby="lookup-heading">
       <h2 id="lookup-heading" className="lookup-title">
-        2. Real-Time Phone Profile Lookup
+        2. Phone Profile Lookup
       </h2>
       <p className="lookup-subtitle">
-        Enter any phone number to inspect live Telegram and WhatsApp public profiles. Results are
-        never stored.
+        Query public Telegram and WhatsApp profiles in real time. Tap any photo to enlarge and zoom.
       </p>
 
       <search>
@@ -75,7 +74,7 @@ export function LookupForm({
 
             <div className="field-group" style={{ marginBlockEnd: 0 }}>
               <label htmlFor="lookup-phone" className="field-label">
-                Target Phone Number <span aria-hidden="true">*</span>
+                Phone Number <span aria-hidden="true">*</span>
               </label>
               <input
                 ref={phoneInputRef}
@@ -88,11 +87,13 @@ export function LookupForm({
                 autoCapitalize="none"
                 spellCheck={false}
                 className="control-input"
-                placeholder="e.g. 09123456789 or +989123456789"
+                placeholder="09123456789 or +989123456789"
                 required
                 minLength={7}
                 aria-invalid={phoneInvalid ? 'true' : 'false'}
-                aria-describedby={phoneInvalid ? 'lookup-phone-hint lookup-phone-err' : 'lookup-phone-hint'}
+                aria-describedby={
+                  phoneInvalid ? 'lookup-phone-hint lookup-phone-err' : 'lookup-phone-hint'
+                }
                 value={phone}
                 onChange={(e) => {
                   setPhone(e.target.value);
@@ -107,7 +108,7 @@ export function LookupForm({
                 }}
               />
               <span id="lookup-phone-hint" className="field-hint">
-                Accepts local format for the chosen region or full E.164 (+country code).
+                Accepts local numbers for the selected region or full E.164 format.
               </span>
               <div id="lookup-phone-err" className="field-error">
                 Error: Enter a valid phone number (at least 7 digits).
@@ -124,46 +125,38 @@ export function LookupForm({
                 disabled={searching || !hasConnected}
               >
                 <Search size={18} aria-hidden="true" />
-                {searching ? 'Checking...' : 'Lookup Profile'}
+                {searching ? 'Querying...' : 'Lookup Profile'}
               </button>
             </div>
           </div>
 
-          <fieldset className="fieldset-clean">
-            <legend>Platforms to Query</legend>
-            <div className="platform-toggles">
-              <label className="checkbox-label-row">
-                <input
-                  type="checkbox"
-                  name="platforms"
-                  value="telegram"
-                  checked={selectedPlatforms.includes('telegram')}
-                  onChange={() => onTogglePlatform('telegram')}
-                />
-                Telegram ({states.telegram.status === 'connected' ? 'Ready' : 'Not Connected'})
-              </label>
+          <div className="platform-toggles-row" role="group" aria-label="Platforms to query">
+            <label className="platform-pill-toggle">
+              <input
+                type="checkbox"
+                name="platforms"
+                value="telegram"
+                checked={selectedPlatforms.includes('telegram')}
+                onChange={() => onTogglePlatform('telegram')}
+              />
+              Telegram ({states.telegram.status === 'connected' ? 'Ready' : 'Offline'})
+            </label>
 
-              <label className="checkbox-label-row">
-                <input
-                  type="checkbox"
-                  name="platforms"
-                  value="whatsapp"
-                  checked={selectedPlatforms.includes('whatsapp')}
-                  onChange={() => onTogglePlatform('whatsapp')}
-                />
-                WhatsApp ({states.whatsapp.status === 'connected' ? 'Ready' : 'Not Connected'})
-              </label>
-
-              <label className="checkbox-label-row" style={{ opacity: 0.55, cursor: 'not-allowed' }}>
-                <input type="checkbox" disabled />
-                Bale (Coming Soon)
-              </label>
-            </div>
-          </fieldset>
+            <label className="platform-pill-toggle">
+              <input
+                type="checkbox"
+                name="platforms"
+                value="whatsapp"
+                checked={selectedPlatforms.includes('whatsapp')}
+                onChange={() => onTogglePlatform('whatsapp')}
+              />
+              WhatsApp ({states.whatsapp.status === 'connected' ? 'Ready' : 'Offline'})
+            </label>
+          </div>
 
           {!hasConnected && (
-            <p className="field-hint" style={{ marginTop: '0.85rem', marginBottom: 0 }}>
-              Connect at least one account above (Telegram or WhatsApp) to enable live lookups.
+            <p className="field-hint" style={{ marginTop: '0.8rem', marginBottom: 0 }}>
+              Connect Telegram or WhatsApp above to start looking up profiles.
             </p>
           )}
 

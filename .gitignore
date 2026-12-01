@@ -18,6 +18,17 @@ build/
 *.log
 npm-debug.log*
 
+# Android build outputs and downloaded native libs
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/app/libs/libnode/
+android/app/src/main/assets/nodejs-project/
+android/local.properties
+*.jks
+*.keystore
+
 # OS & editor files
 .DS_Store
 Thumbs.db

@@ -12,9 +12,13 @@ if (!rawSecret || rawSecret.length < 16) {
 }
 
 export const config = {
+  host: process.env.HOST ?? '0.0.0.0',
   port: Number(process.env.PORT ?? 4000),
   nodeEnv: process.env.NODE_ENV ?? 'development',
-  corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
+  corsOrigin:
+    process.env.CORS_ORIGIN ??
+    'http://localhost:5173,http://127.0.0.1:4000,http://localhost:4000',
+  webDistDir: process.env.WEB_DIST_DIR?.trim() || undefined,
   sessionSecret: rawSecret && rawSecret.length >= 16 ? rawSecret : fallbackSecret,
   dailyLookupLimit: Math.max(1, Number(process.env.DAILY_LOOKUP_LIMIT ?? 15)),
   lookupCooldownMs: Math.max(500, Number(process.env.LOOKUP_COOLDOWN_MS ?? 3000)),

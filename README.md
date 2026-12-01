@@ -1,9 +1,17 @@
 # NexaID
 
-**NexaID** is a real-time multi-messenger profile lookup web application. Users connect **their own** Telegram and WhatsApp sessions and inspect live public profile details (name, username, avatar, bio/about, status, business info) for any phone number without storing target lookup data.
+**Developed by Abbas Hz**
+
+**NexaID** is a real-time multi-messenger profile lookup application available as both a Web App and a standalone Android APK (with an embedded local Node.js runtime so no external server is required). Users connect **their own** Telegram and WhatsApp sessions and inspect live public profile details (name, username, high-resolution avatar with zoom viewer, bio/about, status, business info) for any phone number without storing target lookup data.
 
 > **Phase 1 (MVP):** Telegram + WhatsApp  
 > **Phase 2 (Planned):** Bale messenger connector via extensible `ProviderConnector` architecture
+
+## Android APK (Standalone — No Server Needed)
+
+Download the latest signed APK directly from [GitHub Releases](https://github.com/hzabbas/NexaID/releases).
+
+The Android app embeds `nodejs-mobile` (`libnode.so`), bundles the Express + WebSocket + GramJS + Baileys backend locally on `127.0.0.1:4000`, and renders the UI in a full-screen dark WebView.
 
 ## Key Features
 

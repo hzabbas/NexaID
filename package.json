@@ -1,11 +1,13 @@
 {
   "name": "nexaid",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "author": "Abbas Hz",
   "private": true,
   "description": "NexaID - Real-time multi-messenger profile lookup using user-authenticated sessions",
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,magenta \"npm --prefix server run dev\" \"npm --prefix web run dev\"",
     "build": "npm --prefix server run build && npm --prefix web run build",
+    "build:android-bundle": "node scripts/build-android-bundle.mjs",
     "start": "npm --prefix server run start",
     "typecheck": "npm --prefix server run typecheck && npm --prefix web run typecheck",
     "test": "npm --prefix server run test"

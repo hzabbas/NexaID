@@ -1,5 +1,6 @@
-import http from 'node:http';
+import { webcrypto } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
@@ -9,6 +10,11 @@ import { ConnectorRegistry } from './connectors/registry.js';
 import { createApiRouter } from './routes/api.js';
 import { LookupRateLimiter } from './security/rateLimit.js';
 import { isValidWorkspaceId } from './security/workspace.js';
+
+// Ensure globalThis.crypto is available on Node 18 embedded runtimes (e.g. nodejs-mobile)
+if (typeof globalThis.crypto === 'undefined') {
+  (globalThis as { crypto: Crypto }).crypto = webcrypto as unknown as Crypto;
+}
 
 const app = express();
 const server = http.createServer(app);
@@ -27,9 +33,14 @@ app.use(express.json({ limit: '1mb' }));
 
 app.use('/api', createApiRouter(registry, rateLimiter));
 
-// Serve compiled frontend static assets in production if web/dist exists
-const webDistPath = path.resolve(process.cwd(), '../web/dist');
-if (config.nodeEnv === 'production' && fs.existsSync(webDistPath)) {
+const candidateWebDirs = [
+  config.webDistDir,
+  path.resolve(process.cwd(), 'web-dist'),
+  path.resolve(process.cwd(), '../web/dist'),
+].filter((dir): dir is string => Boolean(dir));
+
+const webDistPath = candidateWebDirs.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+if (config.nodeEnv === 'production' && webDistPath) {
   app.use(express.static(webDistPath));
   app.get('/{*splat}', (_req, res) => {
     res.sendFile(path.join(webDistPath, 'index.html'));
@@ -48,6 +59,8 @@ wss.on('connection', (ws, req) => {
   registry.attachSocket(workspaceId, ws);
 });
 
-server.listen(config.port, () => {
-  console.log(`[NexaID] API & WebSocket server listening on http://localhost:${config.port}`);
+server.listen(config.port, config.host, () => {
+  console.log(
+    `[NexaID] API & WebSocket server listening on http://${config.host}:${config.port}`
+  );
 });

@@ -1,0 +1,110 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  android-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK, CMake, and Platform 35
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;26.3.11579264"
+
+      - name: Install project dependencies
+        run: |
+          npm ci
+          npm --prefix server ci
+          npm --prefix web ci
+
+      - name: Typecheck and run backend unit tests
+        run: |
+          npm run typecheck
+          npm run test
+
+      - name: Build embedded Node.js + Web Android assets
+        run: npm run build:android-bundle
+
+      - name: Download nodejs-mobile v18.20.4 Android binaries
+        run: |
+          mkdir -p android/app/libs/libnode
+          curl -fsSL -L \
+            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip \
+            -o /tmp/nodejs-mobile-android.zip
+          unzip -q /tmp/nodejs-mobile-android.zip -d android/app/libs/libnode
+          rm -f /tmp/nodejs-mobile-android.zip
+
+      - name: Prepare Android release signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore /tmp/nexaid-release.jks \
+            -alias nexaid \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass nexaid-release-key \
+            -keypass nexaid-release-key \
+            -dname "CN=NexaID, O=Abbas Hz, C=US"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build signed Release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: /tmp/nexaid-release.jks
+          ANDROID_KEYSTORE_PASSWORD: nexaid-release-key
+          ANDROID_KEY_ALIAS: nexaid
+          ANDROID_KEY_PASSWORD: nexaid-release-key
+        run: gradle assembleRelease --no-daemon
+
+      - name: Package APK and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG_NAME="${{ github.event.inputs.tag }}"
+          fi
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="NexaID-${TAG_NAME}.apk"
+          cp "$APK_SRC" "$APK_OUT"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APK_OUT" --clobber
+          else
+            gh release create "$TAG_NAME" "$APK_OUT" \
+              --title "NexaID ${TAG_NAME}" \
+              --notes "Standalone Android APK for NexaID (embedded Node.js + Telegram MTProto + WhatsApp Multi-Device). Developed by Abbas Hz."
+          fi
