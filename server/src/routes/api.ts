@@ -17,7 +17,6 @@ function getServerCapabilities() {
   return {
     hasDefaultTelegramApi: Boolean(config.telegramApiId && config.telegramApiHash),
     platforms: ['telegram', 'whatsapp'] as PlatformId[],
-    comingSoonPlatforms: ['bale'] as const,
   };
 }
 
@@ -31,6 +30,7 @@ export function createApiRouter(
     res.json({
       ok: true,
       service: 'nexaid-api',
+      uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
     });
   });
@@ -187,11 +187,41 @@ export function createApiRouter(
 
     try {
       const wa = await registry.getWhatsApp(workspaceId);
-      const state = await wa.startQrPairing();
+      const state = await wa.startPairing('qr');
       res.json({ state });
     } catch (err) {
-      res.status(400).json({
+      res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to initialize WhatsApp QR pairing.',
+      });
+    }
+  });
+
+  router.post('/connectors/whatsapp/start-pairing-code', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    let phoneDigits: string;
+    try {
+      const rawPhone = String(req.body?.phone ?? '');
+      const defaultCountry = (req.body?.defaultCountry || 'IR') as CountryCode;
+      phoneDigits = normalizePhoneNumber(rawPhone, defaultCountry).digits;
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Enter a valid WhatsApp phone number.',
+      });
+      return;
+    }
+
+    try {
+      const wa = await registry.getWhatsApp(workspaceId);
+      const state = await wa.startPairing('phone', phoneDigits);
+      res.json({ state });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to request a WhatsApp link code.',
       });
     }
   });

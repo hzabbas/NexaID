@@ -329,6 +329,10 @@ body {
   font-size: 0.84rem;
   color: var(--text-muted);
   word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .status-chip {
@@ -915,4 +919,101 @@ dialog.nexa-dialog.nexa-lightbox {
   font-size: 0.8rem;
   color: var(--text-muted);
   padding-top: 0.25rem;
+}
+
+/* WhatsApp phone-number linking */
+.pairing-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.pairing-caption {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
+.pairing-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1.4rem;
+  border: 1px dashed rgba(37, 211, 102, 0.5);
+  border-radius: var(--radius-md);
+  background: rgba(37, 211, 102, 0.08);
+  color: var(--text-primary);
+  font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 1.65rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  cursor: pointer;
+}
+
+.pairing-code:hover {
+  border-color: rgba(37, 211, 102, 0.9);
+}
+
+.pairing-steps {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.2rem;
+  text-align: start;
+  color: var(--text-secondary);
+  font-size: 0.87rem;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.pairing-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.spin {
+  animation: nexaid-spin 0.9s linear infinite;
+}
+
+@keyframes nexaid-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Engine watchdog */
+.engine-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.6rem 0.9rem;
+  margin-block-end: 1rem;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  border-radius: var(--radius-md);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  font-size: 0.86rem;
+}
+
+.engine-failure {
+  max-width: 520px;
+  margin: 12vh auto 0;
+  padding: 2rem 1.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.engine-failure h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.engine-failure p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.92rem;
 }

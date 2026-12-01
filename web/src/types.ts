@@ -6,6 +6,7 @@ export type ConnectorStatus =
   | 'pending_code'
   | 'pending_password'
   | 'pending_qr'
+  | 'pending_pair_code'
   | 'connected'
   | 'error';
 
@@ -15,6 +16,7 @@ export interface ConnectorState {
   accountLabel?: string;
   phoneMasked?: string;
   qrDataUrl?: string;
+  pairingCode?: string;
   message?: string;
   updatedAt: string;
 }
@@ -30,7 +32,6 @@ export interface QuotaSnapshot {
 export interface ServerCapabilities {
   hasDefaultTelegramApi: boolean;
   platforms: PlatformId[];
-  comingSoonPlatforms: string[];
 }
 
 export interface WorkspaceBootstrap {

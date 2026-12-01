@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { AvatarLightbox, type AvatarPreviewTarget } from './components/AvatarLightbox';
 import { ConnectorBar } from './components/ConnectorBar';
 import { Header } from './components/Header';
@@ -10,6 +11,7 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import {
   bootstrapWorkspace,
   buildWebSocketUrl,
+  checkEngineHealth,
   disconnectAllConnectors,
   disconnectTelegram,
   disconnectWhatsApp,
@@ -37,11 +39,19 @@ const INITIAL_STATES: Record<PlatformId, ConnectorState> = {
   },
 };
 
+const HEALTH_POLL_MS = 10_000;
+const WS_RECONNECT_MIN_MS = 1_000;
+const WS_RECONNECT_MAX_MS = 8_000;
+
 export function App() {
   const [workspaceId, setWorkspaceId] = useState<string>('');
   const [states, setStates] = useState<Record<PlatformId, ConnectorState>>(INITIAL_STATES);
   const [quota, setQuota] = useState<QuotaSnapshot | null>(null);
   const [hasDefaultTelegramApi, setHasDefaultTelegramApi] = useState(false);
+
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [engineOnline, setEngineOnline] = useState(true);
 
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
@@ -66,35 +76,58 @@ export function App() {
     }));
   }, []);
 
+  const bootstrap = useCallback(async () => {
+    setBooting(true);
+    setBootError(null);
+    try {
+      const data = await bootstrapWorkspace();
+      setWorkspaceId(data.workspaceId);
+      setStates(data.states);
+      setQuota(data.quota);
+      setHasDefaultTelegramApi(data.serverCapabilities.hasDefaultTelegramApi);
+      setEngineOnline(true);
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : 'Failed to initialize the NexaID engine.');
+    } finally {
+      setBooting(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  // Watchdog: the embedded engine can be restarted by Android, so poll instead of assuming.
   useEffect(() => {
     let cancelled = false;
-    bootstrapWorkspace()
-      .then((data) => {
-        if (cancelled) return;
-        setWorkspaceId(data.workspaceId);
-        setStates(data.states);
-        setQuota(data.quota);
-        setHasDefaultTelegramApi(data.serverCapabilities.hasDefaultTelegramApi);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setLookupError(err instanceof Error ? err.message : 'Failed to initialize NexaID session.');
-      });
-
+    const timer = window.setInterval(async () => {
+      const online = await checkEngineHealth();
+      if (cancelled) return;
+      setEngineOnline(online);
+      if (online && bootError) {
+        void bootstrap();
+      }
+    }, HEALTH_POLL_MS);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, []);
+  }, [bootError, bootstrap]);
 
   useEffect(() => {
     if (!workspaceId) return;
 
     let socket: WebSocket | null = null;
     let reconnectTimer: number | undefined;
+    let reconnectDelay = WS_RECONNECT_MIN_MS;
     let closedByEffect = false;
 
     const connectWs = () => {
       socket = new WebSocket(buildWebSocketUrl(workspaceId));
+
+      socket.onopen = () => {
+        reconnectDelay = WS_RECONNECT_MIN_MS;
+      };
 
       socket.onmessage = (event) => {
         try {
@@ -115,9 +148,9 @@ export function App() {
       };
 
       socket.onclose = () => {
-        if (!closedByEffect) {
-          reconnectTimer = window.setTimeout(connectWs, 2000);
-        }
+        if (closedByEffect) return;
+        reconnectTimer = window.setTimeout(connectWs, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, WS_RECONNECT_MAX_MS);
       };
     };
 
@@ -208,11 +241,42 @@ export function App() {
   const hasAnyConnection =
     states.telegram.status === 'connected' || states.whatsapp.status === 'connected';
 
+  if (bootError) {
+    return (
+      <div className="app-shell">
+        <div className="engine-failure glass-panel">
+          <AlertTriangle size={34} color="var(--warning-color)" aria-hidden="true" />
+          <h1>Local engine is not responding</h1>
+          <p>{bootError}</p>
+          <p className="field-hint">
+            The NexaID engine runs inside this app. Make sure no battery saver is killing it, then
+            retry.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={() => void bootstrap()}>
+            {booting ? (
+              <Loader2 size={16} className="spin" aria-hidden="true" />
+            ) : (
+              <RefreshCw size={16} aria-hidden="true" />
+            )}
+            {booting ? 'Starting engine...' : 'Retry'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <div className="visually-hidden" aria-live="polite">
         {liveAnnouncement}
       </div>
+
+      {!engineOnline && (
+        <div className="engine-banner" role="status">
+          <AlertTriangle size={16} aria-hidden="true" />
+          Reconnecting to the local NexaID engine...
+        </div>
+      )}
 
       <Header
         quota={quota}

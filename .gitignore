@@ -28,6 +28,17 @@ android/app/src/main/assets/nodejs-project/
 android/local.properties
 *.jks
 *.keystore
+# The release keystore is committed on purpose so every build is signed with the same
+# key and users can install updates over the previous APK.
+!android/keystore/nexaid-release.jks
+
+# Local scratch / diagnostics
+.tmp-diag/
+android-diag-sourcemaps/
+
+# Agent tooling (not part of the app)
+.agents/
+skills-lock.json
 
 # OS & editor files
 .DS_Store

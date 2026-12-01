@@ -7,10 +7,36 @@ import type {
 
 const WORKSPACE_STORAGE_KEY = 'nexaid_workspace_id';
 
+/** Requests that touch a messenger network need more room than a plain API call. */
+const DEFAULT_TIMEOUT_MS = 20_000;
+const PAIRING_TIMEOUT_MS = 45_000;
+
+export class ApiError extends Error {
+  readonly status?: number;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+const ENGINE_UNREACHABLE =
+  'Cannot reach the local NexaID engine. Close and reopen the app, then try again.';
+
+function toFriendlyNetworkError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return new ApiError('The local NexaID engine took too long to answer. Please try again.');
+  }
+  return new ApiError(ENGINE_UNREACHABLE);
+}
+
 async function requestJson<T>(
   url: string,
   options: RequestInit = {},
-  workspaceId?: string
+  workspaceId?: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<T> {
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body) {
@@ -20,16 +46,39 @@ async function requestJson<T>(
     headers.set('x-workspace-id', workspaceId);
   }
 
-  const response = await fetch(url, { ...options, headers });
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, { ...options, headers, signal: controller.signal });
+  } catch (error) {
+    throw toFriendlyNetworkError(error);
+  } finally {
+    window.clearTimeout(timer);
+  }
+
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
     const message =
       typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`;
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
 
   return data as T;
+}
+
+export async function checkEngineHealth(): Promise<boolean> {
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4_000);
+    const response = await fetch('/api/health', { signal: controller.signal, cache: 'no-store' });
+    window.clearTimeout(timer);
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 export async function bootstrapWorkspace(): Promise<WorkspaceBootstrap> {
@@ -64,7 +113,8 @@ export async function startTelegramPhoneAuth(
       method: 'POST',
       body: JSON.stringify(payload),
     },
-    workspaceId
+    workspaceId,
+    PAIRING_TIMEOUT_MS
   );
 }
 
@@ -78,7 +128,8 @@ export async function verifyTelegramCode(
       method: 'POST',
       body: JSON.stringify({ code }),
     },
-    workspaceId
+    workspaceId,
+    PAIRING_TIMEOUT_MS
   );
 }
 
@@ -92,7 +143,8 @@ export async function verifyTelegramPassword(
       method: 'POST',
       body: JSON.stringify({ password }),
     },
-    workspaceId
+    workspaceId,
+    PAIRING_TIMEOUT_MS
   );
 }
 
@@ -106,7 +158,8 @@ export async function startTelegramQrAuth(
       method: 'POST',
       body: JSON.stringify(payload),
     },
-    workspaceId
+    workspaceId,
+    PAIRING_TIMEOUT_MS
   );
 }
 
@@ -119,7 +172,27 @@ export async function disconnectTelegram(
 export async function startWhatsAppQr(
   workspaceId: string
 ): Promise<{ state: ConnectorState }> {
-  return requestJson('/api/connectors/whatsapp/start-qr', { method: 'POST' }, workspaceId);
+  return requestJson(
+    '/api/connectors/whatsapp/start-qr',
+    { method: 'POST' },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function startWhatsAppPairingCode(
+  workspaceId: string,
+  payload: { phone: string; defaultCountry: string }
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/whatsapp/start-pairing-code',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
 }
 
 export async function disconnectWhatsApp(
@@ -142,7 +215,8 @@ export async function runPhoneLookup(
       method: 'POST',
       body: JSON.stringify(payload),
     },
-    workspaceId
+    workspaceId,
+    45_000
   );
 }
 

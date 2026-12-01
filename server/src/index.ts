@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import cors from 'cors';
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { ConnectorRegistry } from './connectors/registry.js';
@@ -11,16 +11,15 @@ import { createApiRouter } from './routes/api.js';
 import { LookupRateLimiter } from './security/rateLimit.js';
 import { isValidWorkspaceId } from './security/workspace.js';
 
-// Ensure globalThis.crypto is available on Node 18 embedded runtimes (e.g. nodejs-mobile)
+// Node 18 embedded runtimes (nodejs-mobile) do not expose globalThis.crypto.
 if (typeof globalThis.crypto === 'undefined') {
   (globalThis as { crypto: Crypto }).crypto = webcrypto as unknown as Crypto;
 }
 
-// Prevent transient async socket errors from aborting the embedded host process
+// A dropped socket or a connector hiccup must never take the whole engine down.
 process.on('uncaughtException', (err) => {
   console.error('[NexaID] Uncaught exception:', err);
 });
-
 process.on('unhandledRejection', (reason) => {
   console.error('[NexaID] Unhandled rejection:', reason);
 });
@@ -32,13 +31,14 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 const registry = new ConnectorRegistry();
 const rateLimiter = new LookupRateLimiter(config.dailyLookupLimit, config.lookupCooldownMs);
 
+app.disable('x-powered-by');
 app.use(
   cors({
     origin: config.corsOrigin.split(',').map((origin) => origin.trim()),
     credentials: true,
   })
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '256kb' }));
 
 app.use('/api', createApiRouter(registry, rateLimiter));
 
@@ -50,11 +50,32 @@ const candidateWebDirs = [
 
 const webDistPath = candidateWebDirs.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
 if (config.nodeEnv === 'production' && webDistPath) {
-  app.use(express.static(webDistPath));
-  app.get('/{*splat}', (_req, res) => {
+  app.use(
+    express.static(webDistPath, {
+      index: 'index.html',
+      etag: true,
+      setHeaders: (res, filePath) => {
+        // Hashed assets are immutable; index.html must always be revalidated.
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    })
+  );
+  app.get('*', (_req, res) => {
     res.sendFile(path.join(webDistPath, 'index.html'));
   });
 }
+
+// Always answer JSON so the WebView client can surface a readable error.
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message = err instanceof Error ? err.message : 'Unexpected server error.';
+  console.error('[NexaID] Request failed:', message);
+  if (res.headersSent) return;
+  res.status(500).json({ error: message });
+});
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -66,10 +87,41 @@ wss.on('connection', (ws, req) => {
   }
 
   registry.attachSocket(workspaceId, ws);
+
+  // Keep idle sockets from leaking when a phone goes to sleep.
+  let alive = true;
+  ws.on('pong', () => {
+    alive = true;
+  });
+  const heartbeat = setInterval(() => {
+    if (!alive) {
+      ws.terminate();
+      return;
+    }
+    alive = false;
+    ws.ping();
+  }, 30_000);
+  ws.on('close', () => clearInterval(heartbeat));
 });
+
+const sweepTimer = setInterval(() => {
+  void registry.sweepIdleWorkspaces().catch(() => undefined);
+}, 30 * 60 * 1000);
+sweepTimer.unref();
 
 server.listen(config.port, config.host, () => {
   console.log(
     `[NexaID] API & WebSocket server listening on http://${config.host}:${config.port}`
   );
 });
+
+function shutdown(signal: string): void {
+  console.log(`[NexaID] Received ${signal}, shutting down.`);
+  clearInterval(sweepTimer);
+  wss.close();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 4_000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
