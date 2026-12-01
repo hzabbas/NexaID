@@ -110,6 +110,7 @@ Java_com_abbashz_nexaid_NodeRuntime_startNodeNative(
         const char* utf = env->GetStringUTFChars(logFilePath, nullptr);
         if (utf) {
             boot_log_path = utf;
+            setenv("NEXAID_BOOT_LOG", utf, 1);
             env->ReleaseStringUTFChars(logFilePath, utf);
             FILE* f = std::fopen(boot_log_path.c_str(), "w");
             if (f) std::fclose(f);
