@@ -1,6 +1,6 @@
 {
   "name": "nexaid",
-  "version": "1.0.0",
+  "version": "1.0.11",
   "author": "Abbas Hz",
   "private": true,
   "description": "NexaID - Real-time multi-messenger profile lookup using user-authenticated sessions",

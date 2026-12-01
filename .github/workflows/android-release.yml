@@ -165,30 +165,25 @@ jobs:
           2. Allow installing apps from this source when Android asks.
           3. Open NexaID and link Telegram and/or WhatsApp.
 
-          ## Updating from v1.0.10
-- This v1.0.0 release fixes all boot reliability issues, WhatsApp session persistence across app restarts,
-  improved error messaging, and code cleanup. Uninstall the existing app before installing.
+          ### Updating
+          - Starting with v1.0.11 every APK is signed with the same release key, so later updates install over this one.
+          - Builds up to v1.0.10 were signed with a one-off key: if Android refuses the update ("App not installed"), uninstall the old NexaID once, then install this APK.
 
-### What changed
-- Complete rewrite of the Android boot loop to retry engine start up to 3 times with diagnostics.
-- WhatsApp sessions are now persisted across app restarts (no need to re-pair every time).
-- WhatsApp pairing supports both QR code scanning and 8-digit link code input (phone number required).
-- More accurate failure messages and a "Copy log" button when the engine fails to start.
-- Removed unused session secret logic and cleaned up the build pipeline.
-- Android WebView shows a proper loading indicator instead of a frozen splash screen.
+          ### What changed in v1.0.11
+          - Fixed WhatsApp pairing on phones: the embedded Node.js engine has no ICU, and the WhatsApp engine's
+            `TextDecoder(..., { fatal: true })` call failed with `"fatal" option is not supported on Node.js compiled without ICU`.
+            A pure-JS TextDecoder is now installed when ICU is missing, and the build checks the WhatsApp chunk loads without ICU.
+          - WhatsApp sessions persist across app restarts; pairing by QR code or 8-digit link code.
+          - Reliable engine boot with retries, readable failure messages and a "Copy log" button.
 
-Enjoy NexaID!
-NOTES
+          NOTES
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            # Delete the old v1.0.10 release if we're replacing it
-            if [ "$TAG_NAME" = "v1.0.10" ]; then
-              gh release delete "$TAG_NAME" --yes --cleanup-tag || true
-            fi
             gh release edit "$TAG_NAME" --title "NexaID ${TAG_NAME}" --notes-file /tmp/release-notes.md
             gh release upload "$TAG_NAME" "$ARM64_OUT" "$ARM32_OUT" --clobber
           else
             gh release create "$TAG_NAME" --target "$GITHUB_SHA" "$ARM64_OUT" "$ARM32_OUT" \
               --title "NexaID ${TAG_NAME}" \
-              --notes-file /tmp/release-notes.md
+              --notes-file /tmp/release-notes.md \
+              --latest
           fi
