@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const esbuild = require(path.resolve('web/node_modules/esbuild'));
@@ -92,7 +93,32 @@ await esbuild.build({
   logLevel: 'info',
 });
 
+// Content hash of every bundled file (sorted relative path + bytes). The Android runtime compares
+// this (together with the APK versionCode/install time) against what it last extracted to filesDir,
+// so any rebuilt main.cjs/connector chunk/web asset is re-extracted after an APK update.
+function hashDirectory(dir) {
+  const hash = createHash('sha256');
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        hash.update(path.relative(dir, full).split(path.sep).join('/'));
+        hash.update('\0');
+        hash.update(fs.readFileSync(full));
+        hash.update('\0');
+      }
+    }
+  };
+  walk(dir);
+  return hash.digest('hex');
+}
+
 const pkg = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf8'));
-fs.writeFileSync(path.join(androidAssetsDir, 'version.txt'), String(pkg.version || '1.0.0'), 'utf8');
+const contentHash = hashDirectory(androidAssetsDir);
+const bundleVersion = `${pkg.version || '1.0.0'}+${contentHash.slice(0, 16)}`;
+fs.writeFileSync(path.join(androidAssetsDir, 'version.txt'), bundleVersion, 'utf8');
+console.log(`[NexaID] Bundle version: ${bundleVersion}`);
 
 console.log('[NexaID] Android embedded bundle generated cleanly.');

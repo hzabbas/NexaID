@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Optional extra ABIs for emulator diagnostics only, e.g. `gradle assembleRelease -Pnexaid.extraAbis=x86_64`.
+// Release builds stay arm64-v8a + armeabi-v7a.
+val extraAbis = (project.findProperty("nexaid.extraAbis") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?: emptyList()
+
 android {
     namespace = "com.abbashz.nexaid"
     compileSdk = 35
@@ -27,7 +35,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            include("arm64-v8a", "armeabi-v7a", *extraAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -83,7 +91,7 @@ android {
             pickFirsts += listOf(
                 "lib/arm64-v8a/libc++_shared.so",
                 "lib/armeabi-v7a/libc++_shared.so"
-            )
+            ) + extraAbis.map { "lib/$it/libc++_shared.so" }
         }
     }
 }
