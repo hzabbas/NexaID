@@ -5,6 +5,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   type Contact,
   type WASocket,
@@ -17,6 +18,8 @@ import { maskPhone } from '../security/workspace.js';
 import type { ConnectorState, LookupProfile, ProviderConnector } from './types.js';
 
 type StateListener = (state: ConnectorState) => void;
+
+const MAX_RECONNECT_ATTEMPTS = 5;
 
 /**
  * Manages a single workspace's WhatsApp Web Multi-Device session via Baileys.
@@ -32,7 +35,9 @@ export class WhatsAppConnector implements ProviderConnector {
   private readonly contactCache = new Map<string, Contact>();
 
   private sock: WASocket | null = null;
-  private manualDisconnect = false;
+  private sessionGeneration = 0;
+  private reconnectAttempts = 0;
+  private reconnectTimer: NodeJS.Timeout | null = null;
   private state: ConnectorState = {
     platform: 'whatsapp',
     status: 'disconnected',
@@ -58,9 +63,29 @@ export class WhatsAppConnector implements ProviderConnector {
     this.onStateChange(this.getState());
   }
 
+  private async resolveWaVersion(): Promise<[number, number, number] | undefined> {
+    try {
+      const waWeb = await fetchLatestWaWebVersion();
+      if (waWeb.version) {
+        return waWeb.version;
+      }
+    } catch {
+      // Fall back to Baileys default version lookup below
+    }
+
+    try {
+      const fallback = await fetchLatestBaileysVersion();
+      return fallback.version;
+    } catch {
+      return undefined;
+    }
+  }
+
   async startQrPairing(): Promise<ConnectorState> {
     await this.teardownSocket();
-    this.manualDisconnect = false;
+    await this.wipeAuthDirectory();
+    this.reconnectAttempts = 0;
+    const generation = this.sessionGeneration;
 
     this.setState({
       status: 'connecting',
@@ -68,19 +93,31 @@ export class WhatsAppConnector implements ProviderConnector {
     });
 
     await fs.mkdir(this.authDir, { recursive: true });
-    await this.openSocket();
+    if (generation !== this.sessionGeneration) {
+      return this.getState();
+    }
+
+    await this.openSocket(generation);
     return this.getState();
   }
 
-  private async openSocket(): Promise<void> {
+  private async openSocket(generation: number): Promise<void> {
+    if (generation !== this.sessionGeneration) {
+      return;
+    }
+
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-    const { version } = await fetchLatestBaileysVersion();
+    const version = await this.resolveWaVersion();
+
+    if (generation !== this.sessionGeneration) {
+      return;
+    }
 
     const sock = makeWASocket({
-      version,
+      ...(version ? { version } : {}),
       auth: state,
       logger: this.logger,
-      browser: Browsers.macOS('NexaID Web'),
+      browser: Browsers.ubuntu('Chrome'),
       printQRInTerminal: false,
       markOnlineOnConnect: false,
       syncFullHistory: false,
@@ -88,15 +125,20 @@ export class WhatsAppConnector implements ProviderConnector {
 
     this.sock = sock;
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', async () => {
+      if (generation !== this.sessionGeneration) return;
+      await saveCreds();
+    });
 
     sock.ev.on('contacts.upsert', (contacts) => {
+      if (generation !== this.sessionGeneration) return;
       for (const c of contacts) {
         if (c.id) this.contactCache.set(c.id, c);
       }
     });
 
     sock.ev.on('contacts.update', (updates) => {
+      if (generation !== this.sessionGeneration) return;
       for (const u of updates) {
         if (!u.id) continue;
         const prev = this.contactCache.get(u.id);
@@ -105,11 +147,18 @@ export class WhatsAppConnector implements ProviderConnector {
     });
 
     sock.ev.on('connection.update', async (update) => {
+      // Ignore events from superseded or torn-down sockets
+      if (generation !== this.sessionGeneration) {
+        return;
+      }
+
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
+        this.reconnectAttempts = 0;
         try {
           const qrDataUrl = await QRCode.toDataURL(qr, { width: 260, margin: 2 });
+          if (generation !== this.sessionGeneration) return;
           this.setState({
             status: 'pending_qr',
             qrDataUrl,
@@ -124,10 +173,12 @@ export class WhatsAppConnector implements ProviderConnector {
       }
 
       if (connection === 'open') {
+        this.reconnectAttempts = 0;
         const rawId = sock.user?.id ?? '';
         const phoneDigits = rawId.split(':')[0]?.split('@')[0];
         const masked = phoneDigits ? maskPhone(`+${phoneDigits}`) : undefined;
-        const accountLabel = sock.user?.name?.trim() || (masked ? `WhatsApp (${masked})` : 'WhatsApp User');
+        const accountLabel =
+          sock.user?.name?.trim() || (masked ? `WhatsApp (${masked})` : 'WhatsApp User');
 
         this.setState({
           status: 'connected',
@@ -138,37 +189,73 @@ export class WhatsAppConnector implements ProviderConnector {
       }
 
       if (connection === 'close') {
-        const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
+        const boomError = lastDisconnect?.error as Boom | undefined;
+        const statusCode = boomError?.output?.statusCode;
+        const errorMessage = boomError?.message;
         const loggedOut = statusCode === DisconnectReason.loggedOut;
+        const badSession =
+          statusCode === DisconnectReason.badSession ||
+          statusCode === DisconnectReason.multideviceMismatch ||
+          statusCode === 405;
 
-        if (this.manualDisconnect || loggedOut) {
+        if (loggedOut) {
           await this.wipeAuthDirectory();
           this.sock = null;
           this.contactCache.clear();
           this.setState({
             status: 'disconnected',
-            message: loggedOut
-              ? 'WhatsApp session logged out from device.'
-              : 'WhatsApp session disconnected.',
+            message: 'WhatsApp session logged out from device.',
           });
           return;
         }
 
-        // Reconnect automatically on transient socket interruptions (e.g., stream restart after QR scan)
+        if (badSession) {
+          await this.wipeAuthDirectory();
+          this.sock = null;
+          this.contactCache.clear();
+          this.setState({
+            status: 'error',
+            message: errorMessage
+              ? `WhatsApp rejected the connection (${statusCode}: ${errorMessage}). Please regenerate the QR code.`
+              : `WhatsApp connection rejected (${statusCode}). Please regenerate the QR code.`,
+          });
+          return;
+        }
+
+        const isRestartRequired = statusCode === DisconnectReason.restartRequired;
+        if (!isRestartRequired) {
+          this.reconnectAttempts += 1;
+        }
+
+        if (this.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+          this.sock = null;
+          this.setState({
+            status: 'error',
+            message: errorMessage
+              ? `Unable to maintain WhatsApp connection (${errorMessage}). Please try regenerating the QR code.`
+              : 'Unable to connect to WhatsApp servers after multiple retries. Please try again.',
+          });
+          return;
+        }
+
         this.setState({
           status: 'connecting',
-          message: 'Reconnecting WhatsApp session...',
+          message: isRestartRequired
+            ? 'Completing WhatsApp device pairing...'
+            : `Reconnecting WhatsApp session (${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`,
         });
-        setTimeout(() => {
-          if (!this.manualDisconnect) {
-            void this.openSocket().catch((err) => {
-              this.setState({
-                status: 'error',
-                message: err instanceof Error ? err.message : 'WhatsApp reconnection failed.',
-              });
+
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          if (generation !== this.sessionGeneration) return;
+          void this.openSocket(generation).catch((err) => {
+            if (generation !== this.sessionGeneration) return;
+            this.setState({
+              status: 'error',
+              message: err instanceof Error ? err.message : 'WhatsApp reconnection failed.',
             });
-          }
-        }, 1200);
+          });
+        }, isRestartRequired ? 300 : 1200);
       }
     });
   }
@@ -291,7 +378,11 @@ export class WhatsAppConnector implements ProviderConnector {
   }
 
   private async teardownSocket(): Promise<void> {
-    this.manualDisconnect = true;
+    this.sessionGeneration += 1;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.sock) {
       try {
         this.sock.end(undefined);
@@ -311,15 +402,18 @@ export class WhatsAppConnector implements ProviderConnector {
   }
 
   async disconnect(): Promise<void> {
-    this.manualDisconnect = true;
-    if (this.sock && this.state.status === 'connected') {
+    const activeSock = this.sock;
+    const wasConnected = this.state.status === 'connected';
+    await this.teardownSocket();
+
+    if (activeSock && wasConnected) {
       try {
-        await this.sock.logout();
+        await activeSock.logout();
       } catch {
-        // Still tear down local session if remote logout fails
+        // Still wipe local session if remote logout fails
       }
     }
-    await this.teardownSocket();
+
     await this.wipeAuthDirectory();
     this.contactCache.clear();
     this.setState({

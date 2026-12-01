@@ -19,6 +19,7 @@ export function WhatsAppModal({
   onStateUpdate,
 }: WhatsAppModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const wasOpenRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,21 +27,24 @@ export function WhatsAppModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
 
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+
     if (open && !dialog.open) {
       setError(null);
       dialog.showModal();
-
-      if (state.status === 'disconnected' || state.status === 'error') {
-        setBusy(true);
-        startWhatsAppQr(workspaceId)
-          .then(({ state: next }) => onStateUpdate(next))
-          .catch((err) =>
-            setError(err instanceof Error ? err.message : 'Failed to start WhatsApp pairing.')
-          )
-          .finally(() => setBusy(false));
-      }
     } else if (!open && dialog.open) {
       dialog.close();
+    }
+
+    if (justOpened && (state.status === 'disconnected' || state.status === 'error')) {
+      setBusy(true);
+      startWhatsAppQr(workspaceId)
+        .then(({ state: next }) => onStateUpdate(next))
+        .catch((err) =>
+          setError(err instanceof Error ? err.message : 'Failed to start WhatsApp pairing.')
+        )
+        .finally(() => setBusy(false));
     }
   }, [open, workspaceId, state.status, onStateUpdate]);
 
