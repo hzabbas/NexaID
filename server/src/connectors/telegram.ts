@@ -387,7 +387,10 @@ export class TelegramConnector implements ProviderConnector {
 
       let avatarDataUrl: string | undefined;
       try {
-        const photoResult = await this.client.downloadProfilePhoto(user, { isBig: false });
+        let photoResult = await this.client.downloadProfilePhoto(user, { isBig: true });
+        if (!Buffer.isBuffer(photoResult) || photoResult.length === 0) {
+          photoResult = await this.client.downloadProfilePhoto(user, { isBig: false });
+        }
         if (Buffer.isBuffer(photoResult) && photoResult.length > 0) {
           avatarDataUrl = `data:image/jpeg;base64,${photoResult.toString('base64')}`;
         }

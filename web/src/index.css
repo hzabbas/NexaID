@@ -744,3 +744,111 @@ dialog.nexa-dialog::backdrop {
   gap: 0.75rem;
   margin-top: 0.25rem;
 }
+
+/* Clickable Avatar Trigger & Zoom Lightbox */
+.avatar-trigger {
+  position: relative;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: zoom-in;
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.avatar-trigger:hover {
+  transform: scale(1.04);
+}
+
+.avatar-trigger:hover .avatar-frame {
+  border-color: var(--accent-cyan);
+}
+
+.avatar-zoom-badge {
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block-end: -2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--bg-surface-strong);
+  border: 1px solid var(--border-strong);
+  color: var(--accent-cyan);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.7);
+}
+
+dialog.nexa-dialog.nexa-lightbox {
+  width: min(860px, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+}
+
+.lightbox-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1.15rem;
+}
+
+.lightbox-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.lightbox-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.zoom-readout {
+  min-width: 3.4rem;
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lightbox-stage {
+  position: relative;
+  height: min(65dvh, 560px);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background:
+    radial-gradient(circle at center, rgba(30, 41, 59, 0.5), rgba(2, 6, 23, 0.92));
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  cursor: zoom-in;
+}
+
+.lightbox-stage.is-zoomed {
+  cursor: grab;
+}
+
+.lightbox-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.lightbox-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  will-change: transform;
+}
+
+.lightbox-hint {
+  margin: 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}

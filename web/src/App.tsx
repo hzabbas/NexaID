@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AvatarLightbox, type AvatarPreviewTarget } from './components/AvatarLightbox';
 import { ConnectorBar } from './components/ConnectorBar';
 import { Header } from './components/Header';
 import { LookupForm } from './components/LookupForm';
@@ -45,6 +46,7 @@ export function App() {
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [avatarPreview, setAvatarPreview] = useState<AvatarPreviewTarget | null>(null);
 
   const [selectedPlatforms, setSelectedPlatforms] = useState<PlatformId[]>(['telegram', 'whatsapp']);
   const [searching, setSearching] = useState(false);
@@ -252,6 +254,7 @@ export function App() {
                   platform={platform}
                   loading={searching}
                   result={resultsByPlatform[platform]}
+                  onInspectAvatar={setAvatarPreview}
                 />
               ))}
             </div>
@@ -280,6 +283,7 @@ export function App() {
       )}
 
       <PrivacyNoticeDialog open={privacyModalOpen} onClose={() => setPrivacyModalOpen(false)} />
+      <AvatarLightbox target={avatarPreview} onClose={() => setAvatarPreview(null)} />
     </div>
   );
 }

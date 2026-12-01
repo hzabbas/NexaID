@@ -7,16 +7,19 @@ import {
   Send,
   ShieldAlert,
   UserX,
+  ZoomIn,
 } from 'lucide-react';
 import type { LookupProfile, PlatformId } from '../types';
+import type { AvatarPreviewTarget } from './AvatarLightbox';
 
 interface ResultCardProps {
   platform: PlatformId;
   loading: boolean;
   result?: LookupProfile;
+  onInspectAvatar?: (target: AvatarPreviewTarget) => void;
 }
 
-export function ResultCard({ platform, loading, result }: ResultCardProps) {
+export function ResultCard({ platform, loading, result, onInspectAvatar }: ResultCardProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const platformName = platform === 'telegram' ? 'Telegram' : 'WhatsApp';
@@ -81,11 +84,28 @@ export function ResultCard({ platform, loading, result }: ResultCardProps) {
         <>
           <div className="result-profile-hero">
             {result.avatarDataUrl ? (
-              <img
-                src={result.avatarDataUrl}
-                alt={`${result.displayName || platformName} avatar`}
-                className="avatar-frame"
-              />
+              <button
+                type="button"
+                className="avatar-trigger"
+                aria-label={`View full-size ${platformName} profile photo for ${result.displayName || 'user'}`}
+                title="Click to enlarge & zoom"
+                onClick={() =>
+                  onInspectAvatar?.({
+                    src: result.avatarDataUrl!,
+                    title: result.displayName || `${platformName} User`,
+                    platform,
+                  })
+                }
+              >
+                <img
+                  src={result.avatarDataUrl}
+                  alt={`${result.displayName || platformName} avatar`}
+                  className="avatar-frame"
+                />
+                <span className="avatar-zoom-badge" aria-hidden="true">
+                  <ZoomIn size={13} />
+                </span>
+              </button>
             ) : (
               <div className="avatar-frame" aria-hidden="true">
                 {initial}

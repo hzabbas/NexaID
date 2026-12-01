@@ -293,7 +293,10 @@ export class WhatsAppConnector implements ProviderConnector {
       // Fetch profile picture in memory to avoid exposing external CDN URLs directly to browser
       let avatarDataUrl: string | undefined;
       try {
-        const picUrl = await this.sock.profilePictureUrl(jid, 'image');
+        let picUrl = await this.sock.profilePictureUrl(jid, 'image').catch(() => undefined);
+        if (!picUrl) {
+          picUrl = await this.sock.profilePictureUrl(jid, 'preview').catch(() => undefined);
+        }
         if (picUrl) {
           const response = await fetch(picUrl);
           if (response.ok) {
