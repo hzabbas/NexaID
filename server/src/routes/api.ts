@@ -92,8 +92,8 @@ export function createApiRouter(
       const apiHash = typeof req.body?.apiHash === 'string' ? req.body.apiHash : undefined;
       const forceSMS = Boolean(req.body?.forceSMS);
 
-      const session = registry.getOrCreateWorkspace(workspaceId);
-      const state = await session.telegram.startPhoneAuth({
+      const tg = await registry.getTelegram(workspaceId);
+      const state = await tg.startPhoneAuth({
         phone: normalized.e164,
         apiId,
         apiHash,
@@ -117,8 +117,8 @@ export function createApiRouter(
 
     try {
       const code = String(req.body?.code ?? '');
-      const session = registry.getOrCreateWorkspace(workspaceId);
-      const state = await session.telegram.verifyCode(code);
+      const tg = await registry.getTelegram(workspaceId);
+      const state = await tg.verifyCode(code);
       res.json({ state });
     } catch (err) {
       res.status(400).json({
@@ -136,8 +136,8 @@ export function createApiRouter(
 
     try {
       const password = String(req.body?.password ?? '');
-      const session = registry.getOrCreateWorkspace(workspaceId);
-      const state = await session.telegram.verifyPassword(password);
+      const tg = await registry.getTelegram(workspaceId);
+      const state = await tg.verifyPassword(password);
       res.json({ state });
     } catch (err) {
       res.status(400).json({
@@ -156,8 +156,8 @@ export function createApiRouter(
     try {
       const apiId = req.body?.apiId ? Number(req.body.apiId) : undefined;
       const apiHash = typeof req.body?.apiHash === 'string' ? req.body.apiHash : undefined;
-      const session = registry.getOrCreateWorkspace(workspaceId);
-      const state = await session.telegram.startQrAuth({ apiId, apiHash });
+      const tg = await registry.getTelegram(workspaceId);
+      const state = await tg.startQrAuth({ apiId, apiHash });
       res.json({ state });
     } catch (err) {
       res.status(400).json({
@@ -173,9 +173,9 @@ export function createApiRouter(
       return;
     }
 
-    const session = registry.getOrCreateWorkspace(workspaceId);
-    await session.telegram.disconnect();
-    res.json({ state: session.telegram.getState() });
+    const tg = await registry.getTelegram(workspaceId);
+    await tg.disconnect();
+    res.json({ state: tg.getState() });
   });
 
   router.post('/connectors/whatsapp/start-qr', async (req: Request, res: Response) => {
@@ -186,8 +186,8 @@ export function createApiRouter(
     }
 
     try {
-      const session = registry.getOrCreateWorkspace(workspaceId);
-      const state = await session.whatsapp.startQrPairing();
+      const wa = await registry.getWhatsApp(workspaceId);
+      const state = await wa.startQrPairing();
       res.json({ state });
     } catch (err) {
       res.status(400).json({
@@ -203,9 +203,9 @@ export function createApiRouter(
       return;
     }
 
-    const session = registry.getOrCreateWorkspace(workspaceId);
-    await session.whatsapp.disconnect();
-    res.json({ state: session.whatsapp.getState() });
+    const wa = await registry.getWhatsApp(workspaceId);
+    await wa.disconnect();
+    res.json({ state: wa.getState() });
   });
 
   router.post('/lookup', async (req: Request, res: Response) => {

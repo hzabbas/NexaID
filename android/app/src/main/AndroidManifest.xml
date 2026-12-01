@@ -12,6 +12,12 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.NexaID">
+
+        <service
+            android:name=".NodeService"
+            android:exported="false"
+            android:process=":node" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

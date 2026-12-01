@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import type { NormalizedPhone } from '../phone/normalize.js';
-import { TelegramConnector } from './telegram.js';
-import { WhatsAppConnector } from './whatsapp.js';
+import type { TelegramConnector } from './telegram.js';
+import type { WhatsAppConnector } from './whatsapp.js';
 import type { ConnectorState, LookupProfile, PlatformId } from './types.js';
 
 export type ServerEvent =
@@ -11,17 +11,34 @@ export type ServerEvent =
 
 export interface WorkspaceSession {
   readonly workspaceId: string;
-  readonly telegram: TelegramConnector;
-  readonly whatsapp: WhatsAppConnector;
+  telegram: TelegramConnector | null;
+  whatsapp: WhatsAppConnector | null;
   readonly sockets: Set<WebSocket>;
   lastActiveAt: number;
 }
 
+function defaultState(platform: PlatformId): ConnectorState {
+  return {
+    platform,
+    status: 'disconnected',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /**
- * Coordinates per-workspace connector instances and real-time WebSocket event streaming.
+ * Coordinates per-workspace connector instances with lazy loading and WebSocket streaming.
  */
 export class ConnectorRegistry {
   private readonly workspaces = new Map<string, WorkspaceSession>();
+
+  private emitToWorkspace(session: WorkspaceSession, event: ServerEvent): void {
+    const payload = JSON.stringify(event);
+    for (const ws of session.sockets) {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(payload);
+      }
+    }
+  }
 
   getOrCreateWorkspace(workspaceId: string): WorkspaceSession {
     const existing = this.workspaces.get(workspaceId);
@@ -30,26 +47,38 @@ export class ConnectorRegistry {
       return existing;
     }
 
-    const sockets = new Set<WebSocket>();
-    const emit = (event: ServerEvent) => {
-      const payload = JSON.stringify(event);
-      for (const ws of sockets) {
-        if (ws.readyState === ws.OPEN) {
-          ws.send(payload);
-        }
-      }
-    };
-
     const session: WorkspaceSession = {
       workspaceId,
-      sockets,
+      telegram: null,
+      whatsapp: null,
+      sockets: new Set<WebSocket>(),
       lastActiveAt: Date.now(),
-      telegram: new TelegramConnector((state) => emit({ type: 'connector:state', state })),
-      whatsapp: new WhatsAppConnector(workspaceId, (state) => emit({ type: 'connector:state', state })),
     };
 
     this.workspaces.set(workspaceId, session);
     return session;
+  }
+
+  async getTelegram(workspaceId: string): Promise<TelegramConnector> {
+    const session = this.getOrCreateWorkspace(workspaceId);
+    if (!session.telegram) {
+      const { TelegramConnector: TgClass } = await import('./telegram.js');
+      session.telegram = new TgClass((state) =>
+        this.emitToWorkspace(session, { type: 'connector:state', state })
+      );
+    }
+    return session.telegram;
+  }
+
+  async getWhatsApp(workspaceId: string): Promise<WhatsAppConnector> {
+    const session = this.getOrCreateWorkspace(workspaceId);
+    if (!session.whatsapp) {
+      const { WhatsAppConnector: WaClass } = await import('./whatsapp.js');
+      session.whatsapp = new WaClass(workspaceId, (state) =>
+        this.emitToWorkspace(session, { type: 'connector:state', state })
+      );
+    }
+    return session.whatsapp;
   }
 
   attachSocket(workspaceId: string, ws: WebSocket): void {
@@ -60,16 +89,16 @@ export class ConnectorRegistry {
       session.sockets.delete(ws);
     });
 
-    // Push immediate connector states on socket connect
-    ws.send(JSON.stringify({ type: 'connector:state', state: session.telegram.getState() }));
-    ws.send(JSON.stringify({ type: 'connector:state', state: session.whatsapp.getState() }));
+    const states = this.getStates(workspaceId);
+    ws.send(JSON.stringify({ type: 'connector:state', state: states.telegram }));
+    ws.send(JSON.stringify({ type: 'connector:state', state: states.whatsapp }));
   }
 
   getStates(workspaceId: string): Record<PlatformId, ConnectorState> {
     const session = this.getOrCreateWorkspace(workspaceId);
     return {
-      telegram: session.telegram.getState(),
-      whatsapp: session.whatsapp.getState(),
+      telegram: session.telegram ? session.telegram.getState() : defaultState('telegram'),
+      whatsapp: session.whatsapp ? session.whatsapp.getState() : defaultState('whatsapp'),
     };
   }
 
@@ -80,30 +109,28 @@ export class ConnectorRegistry {
     platforms: PlatformId[] = ['telegram', 'whatsapp']
   ): Promise<LookupProfile[]> {
     const session = this.getOrCreateWorkspace(workspaceId);
-    const emit = (event: ServerEvent) => {
-      const payload = JSON.stringify(event);
-      for (const ws of session.sockets) {
-        if (ws.readyState === ws.OPEN) {
-          ws.send(payload);
-        }
-      }
-    };
 
     const tasks = platforms.map(async (platform) => {
-      const connector = platform === 'telegram' ? session.telegram : session.whatsapp;
+      const connector =
+        platform === 'telegram'
+          ? await this.getTelegram(workspaceId)
+          : await this.getWhatsApp(workspaceId);
       const result = await connector.lookup(phone);
-      emit({ type: 'lookup:result', lookupId, result });
+      this.emitToWorkspace(session, { type: 'lookup:result', lookupId, result });
       return result;
     });
 
     const results = await Promise.all(tasks);
-    emit({ type: 'lookup:complete', lookupId });
+    this.emitToWorkspace(session, { type: 'lookup:complete', lookupId });
     return results;
   }
 
   async disconnectAll(workspaceId: string): Promise<void> {
     const session = this.workspaces.get(workspaceId);
     if (!session) return;
-    await Promise.all([session.telegram.disconnect(), session.whatsapp.disconnect()]);
+    await Promise.all([
+      session.telegram ? session.telegram.disconnect() : Promise.resolve(),
+      session.whatsapp ? session.whatsapp.disconnect() : Promise.resolve(),
+    ]);
   }
 }

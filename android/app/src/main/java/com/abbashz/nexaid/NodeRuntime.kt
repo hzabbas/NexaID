@@ -17,15 +17,22 @@ object NodeRuntime {
 
     private external fun startNodeNative(
         arguments: Array<String>,
+        homeDir: String,
+        cacheDir: String,
         sessionDir: String,
         webDistDir: String,
-        sessionSecret: String
+        sessionSecret: String,
+        logFilePath: String
     ): Int
 
     private fun ensureLibrariesLoaded(): Boolean {
         if (libsLoaded.get()) return true
         return try {
-            System.loadLibrary("c++_shared")
+            try {
+                System.loadLibrary("c++_shared")
+            } catch (_: UnsatisfiedLinkError) {
+                // Ignore if already preloaded by linker namespace
+            }
             System.loadLibrary("node")
             System.loadLibrary("nexaid-node-bridge")
             libsLoaded.set(true)
@@ -47,33 +54,42 @@ object NodeRuntime {
         }
 
         val appContext = context.applicationContext
-        val runtimeThread = Thread({
-            try {
-                val projectDir = File(appContext.filesDir, "nodejs-project")
-                syncAssetsIfNeeded(appContext.assets, "nodejs-project", projectDir)
+        val runtimeThread = Thread(
+            null,
+            {
+                try {
+                    val projectDir = File(appContext.filesDir, "nodejs-project")
+                    syncAssetsIfNeeded(appContext.assets, "nodejs-project", projectDir)
 
-                val sessionDir = File(appContext.filesDir, "nexaid-sessions").apply { mkdirs() }
-                val webDistDir = File(projectDir, "web-dist")
-                val entryScript = File(projectDir, "main.cjs")
-                val secret = getOrCreateSessionSecret(appContext)
+                    val sessionDir = File(appContext.filesDir, "nexaid-sessions").apply { mkdirs() }
+                    val webDistDir = File(projectDir, "web-dist")
+                    val entryScript = File(projectDir, "main.cjs")
+                    val logFile = File(appContext.filesDir, "node-boot.log")
+                    val secret = getOrCreateSessionSecret(appContext)
 
-                val exitCode = startNodeNative(
-                    arrayOf("node", entryScript.absolutePath),
-                    sessionDir.absolutePath,
-                    webDistDir.absolutePath,
-                    secret
-                )
-                if (exitCode != 0) {
-                    val msg = "Node runtime exited with code $exitCode"
+                    val exitCode = startNodeNative(
+                        arrayOf("node", entryScript.absolutePath),
+                        projectDir.absolutePath,
+                        appContext.cacheDir.absolutePath,
+                        sessionDir.absolutePath,
+                        webDistDir.absolutePath,
+                        secret,
+                        logFile.absolutePath
+                    )
+                    if (exitCode != 0) {
+                        val msg = "Node runtime exited with code $exitCode"
+                        lastError = msg
+                        onFatalError(msg)
+                    }
+                } catch (err: Throwable) {
+                    val msg = "Runtime start error: ${err.message ?: err.javaClass.simpleName}"
                     lastError = msg
                     onFatalError(msg)
                 }
-            } catch (err: Throwable) {
-                val msg = "Runtime start error: ${err.message ?: err.javaClass.simpleName}"
-                lastError = msg
-                onFatalError(msg)
-            }
-        }, "nexaid-node-runtime")
+            },
+            "nexaid-node-runtime",
+            4 * 1024 * 1024L
+        )
 
         runtimeThread.isDaemon = true
         runtimeThread.start()
@@ -94,11 +110,13 @@ object NodeRuntime {
     }
 
     private fun syncAssetsIfNeeded(assets: AssetManager, assetRoot: String, targetRoot: File) {
-        val packagedVersion = readAssetText(assets, "$assetRoot/version.txt") ?: "1.0.1"
+        val packagedVersion = readAssetText(assets, "$assetRoot/version.txt") ?: "1.0.0"
         val installedVersionFile = File(targetRoot, "version.txt")
         val entryFile = File(targetRoot, "main.cjs")
+        val tgChunk = File(targetRoot, "connector-telegram.cjs")
+        val waChunk = File(targetRoot, "connector-whatsapp.cjs")
 
-        if (entryFile.exists() && installedVersionFile.exists()) {
+        if (entryFile.exists() && tgChunk.exists() && waChunk.exists() && installedVersionFile.exists()) {
             val installedVersion = installedVersionFile.readText().trim()
             if (installedVersion == packagedVersion.trim()) {
                 return
