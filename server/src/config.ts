@@ -12,7 +12,9 @@ if (!rawSecret || rawSecret.length < 16) {
 }
 
 export const config = {
-  host: process.env.HOST ?? '0.0.0.0',
+  // Bind to loopback by default: the API has no login of its own, so it must not be
+  // reachable from the local network unless the operator explicitly opts in.
+  host: process.env.HOST ?? '127.0.0.1',
   port: Number(process.env.PORT ?? 4000),
   nodeEnv: process.env.NODE_ENV ?? 'development',
   corsOrigin:

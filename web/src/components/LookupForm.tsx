@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, Search } from 'lucide-react';
+import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import type { ConnectorState, PlatformId } from '../types';
 
 interface LookupFormProps {
@@ -19,7 +20,7 @@ export function LookupForm({
   searching,
   error,
 }: LookupFormProps) {
-  const [defaultCountry, setDefaultCountry] = useState('IR');
+  const [defaultCountry, setDefaultCountry] = useState(DEFAULT_COUNTRY);
   const [phone, setPhone] = useState('');
   const [phoneInvalid, setPhoneInvalid] = useState(false);
   const phoneInputRef = useRef<HTMLInputElement>(null);
@@ -62,13 +63,11 @@ export function LookupForm({
                 value={defaultCountry}
                 onChange={(e) => setDefaultCountry(e.target.value)}
               >
-                <option value="IR">Iran (+98)</option>
-                <option value="US">USA (+1)</option>
-                <option value="GB">UK (+44)</option>
-                <option value="DE">Germany (+49)</option>
-                <option value="AE">UAE (+971)</option>
-                <option value="TR">Turkey (+90)</option>
-                <option value="CA">Canada (+1)</option>
+                {COUNTRIES.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </div>
 

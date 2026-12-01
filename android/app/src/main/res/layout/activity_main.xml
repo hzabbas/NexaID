@@ -50,6 +50,17 @@
             android:textColor="#8B9BB4"
             android:textSize="13sp" />
 
+        <Button
+            android:id="@+id/splash_retry_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:backgroundTint="#1E88FF"
+            android:minWidth="140dp"
+            android:text="@string/retry"
+            android:textColor="#FFFFFF"
+            android:visibility="gone" />
+
     </LinearLayout>
 
 </FrameLayout>

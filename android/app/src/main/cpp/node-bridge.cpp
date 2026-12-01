@@ -111,6 +111,13 @@ Java_com_abbashz_nexaid_NodeRuntime_startNodeNative(
         if (utf) {
             boot_log_path = utf;
             env->ReleaseStringUTFChars(logFilePath, utf);
+            // Keep the previous run's log so a crash can be inspected after a restart.
+            const std::string previous_log = boot_log_path + ".prev";
+            FILE* existing = std::fopen(boot_log_path.c_str(), "r");
+            if (existing) {
+                std::fclose(existing);
+                std::rename(boot_log_path.c_str(), previous_log.c_str());
+            }
             FILE* f = std::fopen(boot_log_path.c_str(), "w");
             if (f) std::fclose(f);
         }

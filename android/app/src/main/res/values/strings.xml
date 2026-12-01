@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NexaID</string>
-    <string name="booting_runtime">Starting local engine...</string>
-    <string name="boot_failed">Failed to start local NexaID engine. Please restart the app.</string>
+    <string name="booting_runtime">Starting local engine…</string>
+    <string name="boot_failed">The local NexaID engine did not start. Tap Retry.</string>
+    <string name="retry">Retry</string>
 </resources>

@@ -7,6 +7,12 @@ import java.io.FileOutputStream
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Boots the embedded Node.js runtime that serves the NexaID UI and API on 127.0.0.1:4000.
+ *
+ * The native runtime can only be started once per process, so a fatal exit is reported to the
+ * caller which lets Android restart the (sticky) service in a fresh process.
+ */
 object NodeRuntime {
     private val started = AtomicBoolean(false)
     private val libsLoaded = AtomicBoolean(false)
@@ -31,7 +37,7 @@ object NodeRuntime {
             try {
                 System.loadLibrary("c++_shared")
             } catch (_: UnsatisfiedLinkError) {
-                // Ignore if already preloaded by linker namespace
+                // Ignore if already preloaded by the linker namespace
             }
             System.loadLibrary("node")
             System.loadLibrary("nexaid-node-bridge")
@@ -45,7 +51,7 @@ object NodeRuntime {
 
     fun ensureStarted(context: Context, onFatalError: (String) -> Unit) {
         if (!ensureLibrariesLoaded()) {
-            onFatalError(lastError ?: "Failed to load native runtime.")
+            onFatalError(lastError ?: "Failed to load the native runtime.")
             return
         }
 
@@ -77,14 +83,14 @@ object NodeRuntime {
                         logFile.absolutePath
                     )
                     if (exitCode != 0) {
-                        val msg = "Node runtime exited with code $exitCode"
-                        lastError = msg
-                        onFatalError(msg)
+                        val message = "Node runtime exited with code $exitCode"
+                        lastError = message
+                        onFatalError(message)
                     }
                 } catch (err: Throwable) {
-                    val msg = "Runtime start error: ${err.message ?: err.javaClass.simpleName}"
-                    lastError = msg
-                    onFatalError(msg)
+                    val message = "Runtime start error: ${err.message ?: err.javaClass.simpleName}"
+                    lastError = message
+                    onFatalError(message)
                 }
             },
             "nexaid-node-runtime",
@@ -109,32 +115,65 @@ object NodeRuntime {
         return generated
     }
 
+    /**
+     * Assets are re-extracted whenever the packaged build id changes. Keying this on the app
+     * version alone left devices running stale JavaScript after an in-place app update.
+     */
     private fun syncAssetsIfNeeded(assets: AssetManager, assetRoot: String, targetRoot: File) {
-        val packagedVersion = readAssetText(assets, "$assetRoot/version.txt") ?: "1.0.0"
-        val installedVersionFile = File(targetRoot, "version.txt")
-        val entryFile = File(targetRoot, "main.cjs")
-        val tgChunk = File(targetRoot, "connector-telegram.cjs")
-        val waChunk = File(targetRoot, "connector-whatsapp.cjs")
+        val packagedBuildId =
+            readAssetText(assets, "$assetRoot/build-id.txt")
+                ?: readAssetText(assets, "$assetRoot/version.txt")
+                ?: "0"
+        val installedBuildId = readFileText(File(targetRoot, "build-id.txt"))
+            ?: readFileText(File(targetRoot, "version.txt"))
 
-        if (entryFile.exists() && tgChunk.exists() && waChunk.exists() && installedVersionFile.exists()) {
-            val installedVersion = installedVersionFile.readText().trim()
-            if (installedVersion == packagedVersion.trim()) {
-                return
-            }
-        }
+        val entryFile = File(targetRoot, "main.cjs")
+        val whatsappChunk = File(targetRoot, "connector-whatsapp.cjs")
+        val telegramChunk = File(targetRoot, "connector-telegram.cjs")
+        val webIndex = File(targetRoot, "web-dist/index.html")
+
+        val upToDate =
+            entryFile.isFile &&
+                whatsappChunk.isFile &&
+                telegramChunk.isFile &&
+                webIndex.isFile &&
+                installedBuildId == packagedBuildId
+
+        if (upToDate) return
 
         if (targetRoot.exists()) {
             targetRoot.deleteRecursively()
         }
         targetRoot.mkdirs()
         copyAssetFolder(assets, assetRoot, targetRoot)
+
+        // Persist the id so the next launch can skip the copy.
+        if (!File(targetRoot, "build-id.txt").isFile) {
+            writeFileText(File(targetRoot, "build-id.txt"), packagedBuildId)
+        }
     }
 
     private fun readAssetText(assets: AssetManager, path: String): String? {
         return try {
-            assets.open(path).bufferedReader().use { it.readText() }
+            assets.open(path).bufferedReader().use { it.readText().trim() }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun readFileText(file: File): String? {
+        return try {
+            if (file.isFile) file.readText().trim() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeFileText(file: File, value: String) {
+        try {
+            file.writeText(value)
+        } catch (_: Exception) {
+            // A failed marker only costs one extra asset copy on the next launch
         }
     }
 

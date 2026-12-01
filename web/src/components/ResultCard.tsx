@@ -115,17 +115,20 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
             <div style={{ minWidth: 0 }}>
               <h3 className="profile-name">{result.displayName || 'Unnamed Account'}</h3>
 
-              {result.username && (
-                <a
-                  href={`https://t.me/${result.username}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="profile-handle"
-                >
-                  @{result.username}
-                  <ExternalLink size={13} aria-hidden="true" />
-                </a>
-              )}
+              {result.username &&
+                (platform === 'telegram' ? (
+                  <a
+                    href={`https://t.me/${result.username}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="profile-handle"
+                  >
+                    @{result.username}
+                    <ExternalLink size={13} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span className="profile-handle">@{result.username}</span>
+                ))}
 
               <div className="badge-strip">
                 {result.isVerified && <span className="mini-badge">Verified</span>}

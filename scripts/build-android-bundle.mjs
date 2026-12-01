@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -95,4 +96,14 @@ await esbuild.build({
 const pkg = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf8'));
 fs.writeFileSync(path.join(androidAssetsDir, 'version.txt'), String(pkg.version || '1.0.0'), 'utf8');
 
-console.log('[NexaID] Android embedded bundle generated cleanly.');
+// A content hash lets the Android shell detect a changed bundle even when the version
+// number stays the same, so in-place app updates never keep stale JavaScript.
+const hash = crypto.createHash('sha256');
+for (const file of ['main.cjs', 'connector-telegram.cjs', 'connector-whatsapp.cjs']) {
+  hash.update(fs.readFileSync(path.join(androidAssetsDir, file)));
+}
+hash.update(fs.readFileSync(path.join(webDistDest, 'index.html')));
+const buildId = hash.digest('hex').slice(0, 16);
+fs.writeFileSync(path.join(androidAssetsDir, 'build-id.txt'), buildId, 'utf8');
+
+console.log(`[NexaID] Android embedded bundle generated cleanly (build ${buildId}).`);
