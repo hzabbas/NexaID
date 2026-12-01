@@ -21,8 +21,8 @@ android {
         minSdk = 24
         targetSdk = 35
         // Higher than the replaced v1.0.10 build (code 4) so Android still treats this as an update.
-        versionCode = 5
-        versionName = "1.0.0"
+        versionCode = 6
+        versionName = "1.0.11"
 
         externalNativeBuild {
             cmake {

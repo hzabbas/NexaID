@@ -1,6 +1,7 @@
 name: Android Emulator Diagnostic
 
-# Runs the release APK on an x86_64 emulator with KVM on ubuntu-latest.
+# Runs the release APK on an x86_64 emulator with KVM on ubuntu-latest, checks engine health and
+# exercises WhatsApp pairing over HTTP (QR must be issued; no ICU-only API may be hit).
 # (macos-15 arm64 runners have no nested virtualization / HVF, and the default ubuntu
 # image runs out of disk without cleanup.) Uses the same nodejs-mobile build as release,
 # with an extra x86_64 split APK built only for this job via -Pnexaid.extraAbis=x86_64.
@@ -152,6 +153,46 @@ jobs:
           echo "=== PIDS ==="
           adb shell ps -A | grep nexaid || echo "NO_PROCESS"
 
+          # WhatsApp pairing over the real engine. QR mode must reach pending_qr (WhatsApp's servers
+          # hand out a QR without any phone); link-code mode uses a placeholder number, so its
+          # outcome is informational. Any "without ICU" error fails the job.
+          API=http://127.0.0.1:4000
+          QR_STATUS=none
+          if [ "$HEALTH_CODE" = "200" ]; then
+            WS_JSON=$(curl -s --max-time 10 -X POST $API/api/workspace -H "Content-Type: application/json" -d "{}" || true)
+            WS_ID=$(printf '%s' "$WS_JSON" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).workspaceId)}catch{console.log('')}})")
+            echo "WS_ID=$WS_ID"
+
+            poll() {
+              LAST=""
+              for i in $(seq 1 30); do
+                sleep 2
+                STATUS=$(curl -s --max-time 5 $API/api/workspace/status -H "x-workspace-id: $WS_ID" || true)
+                LAST=$(printf '%s' "$STATUS" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const s=JSON.parse(d).states.whatsapp;console.log(s.status+' | '+String(s.message||'').slice(0,160)+' | qr='+(s.qrDataUrl?s.qrDataUrl.length:0)+' | code='+(s.pairingCode||'-'))}catch(e){console.log('PARSE_FAIL')}})")
+                echo "[$i] $LAST" | tee -a "$OUT/pairing.txt"
+                case "$LAST" in pending_qr*|pending_pair_code*|error*) break;; esac
+              done
+            }
+
+            echo "=== WHATSAPP QR PAIRING ===" | tee -a "$OUT/pairing.txt"
+            START_CODE=$(curl -s -o "$OUT/startqr.body" -w '%{http_code}' --max-time 30 -X POST $API/api/connectors/whatsapp/start-qr -H "x-workspace-id: $WS_ID" || true)
+            echo "HTTP $START_CODE" | tee -a "$OUT/pairing.txt"
+            head -c 400 "$OUT/startqr.body" 2>/dev/null | tee -a "$OUT/pairing.txt" || true; echo
+            poll
+            QR_STATUS="$LAST"
+
+            echo "=== WHATSAPP LINK CODE PAIRING (placeholder number, informational) ===" | tee -a "$OUT/pairing.txt"
+            CODE_HTTP=$(curl -s -o "$OUT/paircode.body" -w '%{http_code}' --max-time 45 -X POST $API/api/connectors/whatsapp/start-pairing-code \
+              -H "Content-Type: application/json" -H "x-workspace-id: $WS_ID" \
+              -d '{"phone":"+989121234567","defaultCountry":"IR"}' || true)
+            echo "HTTP $CODE_HTTP" | tee -a "$OUT/pairing.txt"
+            head -c 400 "$OUT/paircode.body" 2>/dev/null | tee -a "$OUT/pairing.txt" || true; echo
+            poll
+
+            echo "=== PIDS AFTER PAIRING ==="
+            adb shell ps -A | grep nexaid || echo "NO_PROCESS"
+          fi
+
           catf() {
             echo "=== FILE: $1 ==="
             adb shell "cat $FILES/$1" 2>&1 | head -c 60000 || true
@@ -191,7 +232,14 @@ jobs:
             echo "::error::NexaID health check never returned 200 (last code: $HEALTH_CODE) after ~90s"
             exit 1
           fi
-          echo "DIAG PASSED: health 200"
+          if grep -aqi "without ICU" "$OUT/pairing.txt" "$OUT/startqr.body" "$OUT/paircode.body" 2>/dev/null; then
+            echo "::error::WhatsApp pairing hit an ICU-only API on the no-ICU engine"
+            exit 1
+          fi
+          case "$QR_STATUS" in
+            pending_qr*) echo "DIAG PASSED: health 200, WhatsApp QR issued ($QR_STATUS)";;
+            *) echo "::error::WhatsApp QR pairing did not reach pending_qr (last: $QR_STATUS)"; exit 1;;
+          esac
           SH
           chmod +x /tmp/diag/run.sh
           sed -n '1,5p' /tmp/diag/run.sh
