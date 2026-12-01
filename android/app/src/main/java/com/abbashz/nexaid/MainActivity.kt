@@ -21,12 +21,15 @@ import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var webView: WebView
+    private var webView: WebView? = null
     private lateinit var splashContainer: LinearLayout
     private lateinit var statusText: TextView
 
     @Volatile
     private var destroyed = false
+
+    @Volatile
+    private var startupAborted = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,12 +44,14 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
-        webView = findViewById(R.id.nexaid_webview)
         splashContainer = findViewById(R.id.splash_container)
         statusText = findViewById(R.id.splash_status_text)
 
-        webView.setBackgroundColor(Color.parseColor("#050A14"))
-        webView.settings.apply {
+        val wv = findViewById<WebView>(R.id.nexaid_webview)
+        webView = wv
+
+        wv.setBackgroundColor(Color.parseColor("#050A14"))
+        wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -58,8 +63,8 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
 
-        webView.webChromeClient = WebChromeClient()
-        webView.webViewClient = object : WebViewClient() {
+        wv.webChromeClient = WebChromeClient()
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -75,28 +80,41 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                splashContainer.animate()
-                    .alpha(0f)
-                    .setDuration(220)
-                    .withEndAction {
-                        splashContainer.visibility = View.GONE
-                    }
-                    .start()
+                if (!startupAborted) {
+                    splashContainer.animate()
+                        .alpha(0f)
+                        .setDuration(220)
+                        .withEndAction {
+                            splashContainer.visibility = View.GONE
+                        }
+                        .start()
+                }
             }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
+                val currentWebView = webView
+                if (currentWebView != null && currentWebView.canGoBack()) {
+                    currentWebView.goBack()
                 } else {
                     finish()
                 }
             }
         })
 
-        NodeRuntime.ensureStarted(this)
-        waitForEmbeddedServer()
+        NodeRuntime.ensureStarted(this) { errorMsg ->
+            startupAborted = true
+            runOnUiThread {
+                if (!destroyed) {
+                    statusText.text = errorMsg
+                }
+            }
+        }
+
+        if (!startupAborted) {
+            waitForEmbeddedServer()
+        }
     }
 
     private fun waitForEmbeddedServer() {
@@ -104,7 +122,7 @@ class MainActivity : AppCompatActivity() {
             val deadlineMs = System.currentTimeMillis() + 25_000L
             var ready = false
 
-            while (!destroyed && System.currentTimeMillis() < deadlineMs) {
+            while (!destroyed && !startupAborted && System.currentTimeMillis() < deadlineMs) {
                 try {
                     val conn = (URL("http://127.0.0.1:4000/api/health").openConnection() as HttpURLConnection).apply {
                         connectTimeout = 500
@@ -124,11 +142,11 @@ class MainActivity : AppCompatActivity() {
             }
 
             runOnUiThread {
-                if (destroyed) return@runOnUiThread
+                if (destroyed || startupAborted) return@runOnUiThread
                 if (ready) {
-                    webView.loadUrl("http://127.0.0.1:4000")
+                    webView?.loadUrl("http://127.0.0.1:4000")
                 } else {
-                    statusText.text = getString(R.string.boot_failed)
+                    statusText.text = NodeRuntime.lastError ?: getString(R.string.boot_failed)
                 }
             }
         }, "nexaid-health-poll").start()
@@ -136,7 +154,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         destroyed = true
-        webView.destroy()
+        webView?.destroy()
+        webView = null
         super.onDestroy()
     }
 }

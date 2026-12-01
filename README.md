@@ -9,7 +9,7 @@
 
 ## Android APK (Standalone — No Server Needed)
 
-Download the latest signed APK directly from [GitHub Releases](https://github.com/hzabbas/NexaID/releases).
+Download the latest signed APK directly from [GitHub Releases](https://github.com/hzabbas/NexaID/releases) (choose `arm64-v8a` for almost all modern Android phones, or `armeabi-v7a` for older 32-bit devices).
 
 The Android app embeds `nodejs-mobile` (`libnode.so`), bundles the Express + WebSocket + GramJS + Baileys backend locally on `127.0.0.1:4000`, and renders the UI in a full-screen dark WebView.
 

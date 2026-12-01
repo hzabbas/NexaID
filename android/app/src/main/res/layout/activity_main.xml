@@ -19,8 +19,8 @@
         android:padding="32dp">
 
         <ImageView
-            android:layout_width="112dp"
-            android:layout_height="112dp"
+            android:layout_width="104dp"
+            android:layout_height="104dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/nexaid_logo" />
 
@@ -33,19 +33,11 @@
             android:textSize="26sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/developer_credit"
-            android:textColor="#19E0D6"
-            android:textSize="13sp" />
-
         <ProgressBar
             style="?android:attr/progressBarStyleSmall"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="22dp"
             android:indeterminateTint="#1E88FF" />
 
         <TextView
@@ -53,6 +45,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
+            android:gravity="center"
             android:text="@string/booting_runtime"
             android:textColor="#8B9BB4"
             android:textSize="13sp" />

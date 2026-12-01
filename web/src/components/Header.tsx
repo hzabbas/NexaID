@@ -21,10 +21,7 @@ export function Header({
       <div className="brand-group">
         <img src="/logo.png" alt="NexaID logo" className="brand-logo" />
         <div style={{ minWidth: 0 }}>
-          <div className="brand-title-row">
-            <h1 className="brand-title">NexaID</h1>
-            <span className="dev-signature">by Abbas Hz</span>
-          </div>
+          <h1 className="brand-title">NexaID</h1>
           <p className="brand-subtitle">Real-time messenger profile lookup</p>
         </div>
       </div>

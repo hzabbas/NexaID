@@ -284,10 +284,6 @@ export function App() {
 
       <PrivacyNoticeDialog open={privacyModalOpen} onClose={() => setPrivacyModalOpen(false)} />
       <AvatarLightbox target={avatarPreview} onClose={() => setAvatarPreview(null)} />
-
-      <footer className="app-footer">
-        NexaID · Developed by <strong style={{ color: 'var(--text-secondary)' }}>Abbas Hz</strong>
-      </footer>
     </div>
   );
 }

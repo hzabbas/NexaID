@@ -16,6 +16,15 @@ if (typeof globalThis.crypto === 'undefined') {
   (globalThis as { crypto: Crypto }).crypto = webcrypto as unknown as Crypto;
 }
 
+// Prevent transient async socket errors from aborting the embedded host process
+process.on('uncaughtException', (err) => {
+  console.error('[NexaID] Uncaught exception:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[NexaID] Unhandled rejection:', reason);
+});
+
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });

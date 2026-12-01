@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.0.0)'
+        description: 'Release tag name (e.g. v1.0.1)'
         required: false
-        default: 'v1.0.0'
+        default: 'v1.0.1'
 
 permissions:
   contents: write
@@ -21,7 +21,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22 (for build tooling)
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -55,6 +55,30 @@ jobs:
       - name: Build embedded Node.js + Web Android assets
         run: npm run build:android-bundle
 
+      - name: Setup Node.js 18.20.4 to verify embedded bundle compatibility
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18.20.4'
+
+      - name: Smoke test main.cjs on Node.js 18.20.4
+        run: |
+          NODE_ENV=production HOST=127.0.0.1 PORT=4000 \
+            WEB_DIST_DIR="$PWD/android/app/src/main/assets/nodejs-project/web-dist" \
+            SESSION_STORAGE_DIR="/tmp/nexaid-smoke-sessions" \
+            node android/app/src/main/assets/nodejs-project/main.cjs &
+          SERVER_PID=$!
+          sleep 2
+          curl -fsS http://127.0.0.1:4000/api/health
+          curl -fsS http://127.0.0.1:4000/ | grep -q "NexaID"
+          WS_JSON=$(curl -fsS -X POST http://127.0.0.1:4000/api/workspace -H "Content-Type: application/json" -d "{}")
+          WS_ID=$(node -e "console.log(JSON.parse(process.argv[1]).workspaceId)" "$WS_JSON")
+          curl -fsS -X POST http://127.0.0.1:4000/api/connectors/whatsapp/start-qr -H "x-workspace-id: $WS_ID" >/dev/null
+          sleep 4
+          STATUS_JSON=$(curl -fsS http://127.0.0.1:4000/api/workspace/status -H "x-workspace-id: $WS_ID")
+          echo "$STATUS_JSON" | grep -q '"pending_qr"'
+          kill "$SERVER_PID" || true
+          rm -rf /tmp/nexaid-smoke-sessions
+
       - name: Download nodejs-mobile v18.20.4 Android binaries
         run: |
           mkdir -p android/app/libs/libnode
@@ -63,6 +87,7 @@ jobs:
             -o /tmp/nodejs-mobile-android.zip
           unzip -q /tmp/nodejs-mobile-android.zip -d android/app/libs/libnode
           rm -f /tmp/nodejs-mobile-android.zip
+          readelf -d android/app/libs/libnode/bin/arm64-v8a/libnode.so | grep NEEDED
 
       - name: Prepare Android release signing keystore
         run: |
@@ -81,7 +106,7 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build signed Release APK
+      - name: Build signed split Release APKs
         working-directory: android
         env:
           ANDROID_KEYSTORE_PATH: /tmp/nexaid-release.jks
@@ -90,7 +115,7 @@ jobs:
           ANDROID_KEY_PASSWORD: nexaid-release-key
         run: gradle assembleRelease --no-daemon
 
-      - name: Package APK and publish GitHub Release
+      - name: Verify APK native libs and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -98,14 +123,24 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG_NAME="${{ github.event.inputs.tag }}"
           fi
-          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-          APK_OUT="NexaID-${TAG_NAME}.apk"
-          cp "$APK_SRC" "$APK_OUT"
+
+          ARM64_SRC="android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          ARM32_SRC="android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk"
+
+          echo "Checking arm64-v8a APK native libraries..."
+          unzip -l "$ARM64_SRC" | grep -E "libc\+\+_shared\.so|libnode\.so|libnexaid-node-bridge\.so"
+          unzip -l "$ARM64_SRC" | grep "libc++_shared.so"
+
+          ARM64_OUT="NexaID-${TAG_NAME}-arm64-v8a.apk"
+          ARM32_OUT="NexaID-${TAG_NAME}-armeabi-v7a.apk"
+          cp "$ARM64_SRC" "$ARM64_OUT"
+          cp "$ARM32_SRC" "$ARM32_OUT"
+          ls -lh "$ARM64_OUT" "$ARM32_OUT"
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "$APK_OUT" --clobber
+            gh release upload "$TAG_NAME" "$ARM64_OUT" "$ARM32_OUT" --clobber
           else
-            gh release create "$TAG_NAME" "$APK_OUT" \
+            gh release create "$TAG_NAME" "$ARM64_OUT" "$ARM32_OUT" \
               --title "NexaID ${TAG_NAME}" \
-              --notes "Standalone Android APK for NexaID (embedded Node.js + Telegram MTProto + WhatsApp Multi-Device). Developed by Abbas Hz."
+              --notes "Standalone Android APKs for NexaID (embedded Node.js + Telegram MTProto + WhatsApp Multi-Device). Download arm64-v8a for most modern Android phones, or armeabi-v7a for older 32-bit devices."
           fi

@@ -8,11 +8,12 @@ import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
 object NodeRuntime {
-    init {
-        System.loadLibrary("nexaid-node-bridge")
-    }
-
     private val started = AtomicBoolean(false)
+    private val libsLoaded = AtomicBoolean(false)
+
+    @Volatile
+    var lastError: String? = null
+        private set
 
     private external fun startNodeNative(
         arguments: Array<String>,
@@ -21,27 +22,57 @@ object NodeRuntime {
         sessionSecret: String
     ): Int
 
-    fun ensureStarted(context: Context) {
+    private fun ensureLibrariesLoaded(): Boolean {
+        if (libsLoaded.get()) return true
+        return try {
+            System.loadLibrary("c++_shared")
+            System.loadLibrary("node")
+            System.loadLibrary("nexaid-node-bridge")
+            libsLoaded.set(true)
+            true
+        } catch (err: Throwable) {
+            lastError = "Native engine load error: ${err.message ?: err.javaClass.simpleName}"
+            false
+        }
+    }
+
+    fun ensureStarted(context: Context, onFatalError: (String) -> Unit) {
+        if (!ensureLibrariesLoaded()) {
+            onFatalError(lastError ?: "Failed to load native runtime.")
+            return
+        }
+
         if (!started.compareAndSet(false, true)) {
             return
         }
 
         val appContext = context.applicationContext
         val runtimeThread = Thread({
-            val projectDir = File(appContext.filesDir, "nodejs-project")
-            syncAssetsIfNeeded(appContext.assets, "nodejs-project", projectDir)
+            try {
+                val projectDir = File(appContext.filesDir, "nodejs-project")
+                syncAssetsIfNeeded(appContext.assets, "nodejs-project", projectDir)
 
-            val sessionDir = File(appContext.filesDir, "nexaid-sessions").apply { mkdirs() }
-            val webDistDir = File(projectDir, "web-dist")
-            val entryScript = File(projectDir, "main.cjs")
-            val secret = getOrCreateSessionSecret(appContext)
+                val sessionDir = File(appContext.filesDir, "nexaid-sessions").apply { mkdirs() }
+                val webDistDir = File(projectDir, "web-dist")
+                val entryScript = File(projectDir, "main.cjs")
+                val secret = getOrCreateSessionSecret(appContext)
 
-            startNodeNative(
-                arrayOf("node", entryScript.absolutePath),
-                sessionDir.absolutePath,
-                webDistDir.absolutePath,
-                secret
-            )
+                val exitCode = startNodeNative(
+                    arrayOf("node", entryScript.absolutePath),
+                    sessionDir.absolutePath,
+                    webDistDir.absolutePath,
+                    secret
+                )
+                if (exitCode != 0) {
+                    val msg = "Node runtime exited with code $exitCode"
+                    lastError = msg
+                    onFatalError(msg)
+                }
+            } catch (err: Throwable) {
+                val msg = "Runtime start error: ${err.message ?: err.javaClass.simpleName}"
+                lastError = msg
+                onFatalError(msg)
+            }
         }, "nexaid-node-runtime")
 
         runtimeThread.isDaemon = true
@@ -63,7 +94,7 @@ object NodeRuntime {
     }
 
     private fun syncAssetsIfNeeded(assets: AssetManager, assetRoot: String, targetRoot: File) {
-        val packagedVersion = readAssetText(assets, "$assetRoot/version.txt") ?: "1.0.0"
+        val packagedVersion = readAssetText(assets, "$assetRoot/version.txt") ?: "1.0.1"
         val installedVersionFile = File(targetRoot, "version.txt")
         val entryFile = File(targetRoot, "main.cjs")
 
