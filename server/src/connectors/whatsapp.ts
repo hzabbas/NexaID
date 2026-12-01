@@ -168,6 +168,7 @@ export class WhatsAppConnector implements ProviderConnector {
   private pairingTimer: NodeJS.Timeout | null = null;
   private pairingMode: WhatsAppPairingMode = 'qr';
   private pairingPhone: string | null = null;
+  private pairingCodeRequested = false;
   private linked = false;
 
   private state: ConnectorState = {
@@ -227,6 +228,7 @@ export class WhatsAppConnector implements ProviderConnector {
 
     this.reconnectAttempts = 0;
     this.linked = false;
+    this.pairingCodeRequested = false;
     this.pairingMode = mode;
     this.pairingPhone = phoneDigits ?? null;
 
@@ -320,7 +322,13 @@ export class WhatsAppConnector implements ProviderConnector {
       void this.handleConnectionUpdate(generation, sock, update);
     });
 
-    if (this.pairingMode === 'phone' && this.pairingPhone) {
+    if (
+      this.pairingMode === 'phone' &&
+      this.pairingPhone &&
+      !this.pairingCodeRequested &&
+      !sock.authState.creds.registered
+    ) {
+      this.pairingCodeRequested = true;
       void this.requestPairingCode(generation, sock, this.pairingPhone);
     }
   }

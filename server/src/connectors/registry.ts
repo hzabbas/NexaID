@@ -18,6 +18,23 @@ export interface WorkspaceSession {
 }
 
 const MAX_IDLE_MS = 2 * 60 * 60 * 1000;
+const PLATFORM_LOOKUP_TIMEOUT_MS = 40_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out.`)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
 
 function defaultState(platform: PlatformId): ConnectorState {
   return {
@@ -131,7 +148,11 @@ export class ConnectorRegistry {
           platform === 'telegram'
             ? await this.getTelegram(workspaceId)
             : await this.getWhatsApp(workspaceId);
-        const result = await connector.lookup(phone);
+        const result = await withTimeout(
+          connector.lookup(phone),
+          PLATFORM_LOOKUP_TIMEOUT_MS,
+          `${platform} lookup`
+        );
         this.emitToWorkspace(session, { type: 'lookup:result', lookupId, result });
         return result;
       } catch (err) {
