@@ -15,6 +15,13 @@ const webDistDest = path.join(androidAssetsDir, 'web-dist');
 const cryptoBanner =
   'if (typeof globalThis.crypto === "undefined") { globalThis.crypto = require("crypto").webcrypto; }';
 
+// Diagnostics only: NEXAID_DIAG_SOURCEMAP=1 emits external sourcemaps (no sourceMappingURL comment,
+// so the bundled JS bytes are identical to release) and moves them OUT of the APK assets dir into
+// android-diag-sourcemaps/ before the content hash is computed. Release builds don't set this.
+const diagSourcemap = process.env.NEXAID_DIAG_SOURCEMAP === '1';
+const diagSourcemapDir = path.resolve(rootDir, 'android-diag-sourcemaps');
+const diagOptions = diagSourcemap ? { sourcemap: 'external', sourcesContent: true } : {};
+
 const sharedAlias = {
   bufferutil: path.resolve(rootDir, 'server/node_modules/bufferutil/fallback.js'),
   'utf-8-validate': path.resolve(rootDir, 'server/node_modules/utf-8-validate/fallback.js'),
@@ -61,6 +68,7 @@ await esbuild.build({
   alias: sharedAlias,
   plugins: [splitConnectorsPlugin],
   logLevel: 'info',
+  ...diagOptions,
 });
 
 console.log('[NexaID] Bundling Telegram connector chunk...');
@@ -76,6 +84,7 @@ await esbuild.build({
   external: ['sharp'],
   alias: sharedAlias,
   logLevel: 'info',
+  ...diagOptions,
 });
 
 console.log('[NexaID] Bundling WhatsApp connector chunk...');
@@ -91,7 +100,19 @@ await esbuild.build({
   external: ['sharp'],
   alias: sharedAlias,
   logLevel: 'info',
+  ...diagOptions,
 });
+
+if (diagSourcemap) {
+  fs.rmSync(diagSourcemapDir, { recursive: true, force: true });
+  fs.mkdirSync(diagSourcemapDir, { recursive: true });
+  for (const name of fs.readdirSync(androidAssetsDir)) {
+    if (name.endsWith('.cjs.map')) {
+      fs.renameSync(path.join(androidAssetsDir, name), path.join(diagSourcemapDir, name));
+    }
+  }
+  console.log(`[NexaID] Diagnostic sourcemaps written to ${diagSourcemapDir}`);
+}
 
 // Content hash of every bundled file (sorted relative path + bytes). The Android runtime compares
 // this (together with the APK versionCode/install time) against what it last extracted to filesDir,
