@@ -5,9 +5,9 @@ import android.content.res.AssetManager
 import android.os.Build
 import java.io.File
 import java.io.FileOutputStream
-import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Boots the embedded Node.js engine that serves the app on 127.0.0.1:4000. */
 object NodeRuntime {
     const val BOOT_LOG_FILE = "node-boot.log"
     const val PREVIOUS_BOOT_LOG_FILE = "node-boot.prev.log"
@@ -28,7 +28,6 @@ object NodeRuntime {
         cacheDir: String,
         sessionDir: String,
         webDistDir: String,
-        sessionSecret: String,
         logFilePath: String
     ): Int
 
@@ -87,7 +86,6 @@ object NodeRuntime {
                     val entryScript = File(projectDir, "main.cjs")
                     val logFile = File(appContext.filesDir, BOOT_LOG_FILE)
                     rotateBootLog(appContext, logFile)
-                    val secret = getOrCreateSessionSecret(appContext)
 
                     writeStatus(appContext, "Starting Node.js engine...")
                     val exitCode = startNodeNative(
@@ -96,7 +94,6 @@ object NodeRuntime {
                         appContext.cacheDir.absolutePath,
                         sessionDir.absolutePath,
                         webDistDir.absolutePath,
-                        secret,
                         logFile.absolutePath
                     )
                     val msg = "Node runtime exited with code $exitCode"
@@ -156,20 +153,6 @@ object NodeRuntime {
         } catch (_: Exception) {
             // Losing the previous log is not fatal
         }
-    }
-
-    private fun getOrCreateSessionSecret(context: Context): String {
-        val prefs = context.getSharedPreferences("nexaid_runtime_prefs", Context.MODE_PRIVATE)
-        val existing = prefs.getString("session_secret", null)
-        if (!existing.isNullOrBlank() && existing.length >= 32) {
-            return existing
-        }
-
-        val bytes = ByteArray(32)
-        SecureRandom().nextBytes(bytes)
-        val generated = bytes.joinToString("") { "%02x".format(it) }
-        prefs.edit().putString("session_secret", generated).apply()
-        return generated
     }
 
     /**

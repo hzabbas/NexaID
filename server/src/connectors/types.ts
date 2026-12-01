@@ -12,6 +12,7 @@ export type ConnectorStatus =
   | 'pending_code'
   | 'pending_password'
   | 'pending_qr'
+  | 'pending_pair_code'
   | 'connected'
   | 'error';
 
@@ -21,6 +22,8 @@ export interface ConnectorState {
   accountLabel?: string;
   phoneMasked?: string;
   qrDataUrl?: string;
+  /** 8-character WhatsApp "link with phone number" code, shown as XXXX-XXXX. */
+  pairingCode?: string;
   message?: string;
   updatedAt: string;
 }

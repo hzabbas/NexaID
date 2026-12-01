@@ -16,6 +16,7 @@ function getChipInfo(status: ConnectorState['status']): { label: string; classNa
     case 'pending_code':
     case 'pending_password':
     case 'pending_qr':
+    case 'pending_pair_code':
       return { label: 'Authorizing', className: 'status-chip pending' };
     case 'error':
       return { label: 'Error', className: 'status-chip error' };
@@ -41,7 +42,6 @@ export function ConnectorBar({
         <h2 id="connectors-heading" className="section-title">
           1. Connected Accounts
         </h2>
-        <span className="coming-soon-inline">Bale · Phase 2</span>
       </div>
 
       <div className="connectors-grid">
@@ -100,7 +100,7 @@ export function ConnectorBar({
                 <p className="connector-meta">
                   {wa.status === 'connected'
                     ? wa.accountLabel || wa.phoneMasked || 'Active Linked Device'
-                    : wa.message || 'Link via WhatsApp QR Code'}
+                    : wa.message || 'Link with your phone number or a QR code'}
                 </p>
               </div>
             </div>
@@ -123,7 +123,9 @@ export function ConnectorBar({
             ) : (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenWhatsApp}>
                 <PlugZap size={16} aria-hidden="true" />
-                {wa.status === 'pending_qr' ? 'Show QR Code' : 'Connect WhatsApp'}
+                {wa.status === 'pending_qr' || wa.status === 'pending_pair_code'
+                  ? 'Resume Linking'
+                  : 'Connect WhatsApp'}
               </button>
             )}
           </div>

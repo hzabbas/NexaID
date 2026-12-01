@@ -20,8 +20,9 @@ android {
         applicationId = "com.abbashz.nexaid"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.10"
+        // Higher than the replaced v1.0.10 build (code 4) so Android still treats this as an update.
+        versionCode = 5
+        versionName = "1.0.0"
 
         externalNativeBuild {
             cmake {

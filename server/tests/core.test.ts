@@ -2,13 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizePhoneNumber } from '../src/phone/normalize.js';
 import { LookupRateLimiter } from '../src/security/rateLimit.js';
-import {
-  createWorkspaceId,
-  decryptSecret,
-  encryptSecret,
-  isValidWorkspaceId,
-  maskPhone,
-} from '../src/security/workspace.js';
+import { createWorkspaceId, isValidWorkspaceId, maskPhone } from '../src/security/workspace.js';
 
 test('normalizePhoneNumber normalizes local and international formats', () => {
   const irLocal = normalizePhoneNumber('09123456789', 'IR');
@@ -51,15 +45,51 @@ test('LookupRateLimiter enforces cooldown and daily 15-lookup cap', () => {
   assert.equal(blocked.snapshot.remaining, 0);
 });
 
-test('workspace utilities validate UUIDs, mask phones, and encrypt/decrypt secrets', () => {
+test('workspace utilities validate UUIDs and mask phone numbers', () => {
   const id = createWorkspaceId();
   assert.equal(isValidWorkspaceId(id), true);
   assert.equal(isValidWorkspaceId('not-a-uuid'), false);
 
   assert.equal(maskPhone('+989123456789'), '+989****789');
+  assert.equal(maskPhone('+123'), '***');
+});
 
-  const secret = '1BVtsOHBu1234567890session';
-  const encrypted = encryptSecret(secret);
-  assert.notEqual(encrypted, secret);
-  assert.equal(decryptSecret(encrypted), secret);
+test('ConnectorRegistry isolates a failing platform instead of failing the whole lookup', async () => {
+  const { ConnectorRegistry } = await import('../src/connectors/registry.js');
+  const registry = new ConnectorRegistry();
+  const workspaceId = createWorkspaceId();
+  const session = registry.getOrCreateWorkspace(workspaceId);
+
+  // A connector that throws must not reject the lookup for the other platform.
+  session.telegram = {
+    platform: 'telegram',
+    getState: () => ({
+      platform: 'telegram',
+      status: 'connected',
+      updatedAt: new Date().toISOString(),
+    }),
+    lookup: async () => {
+      throw new Error('Telegram exploded');
+    },
+    disconnect: async () => undefined,
+  } as unknown as NonNullable<typeof session.telegram>;
+
+  const phone = normalizePhoneNumber('+989123456789');
+  const results = await registry.lookupAll(workspaceId, phone, 'lookup-1', ['telegram']);
+
+  assert.equal(results.length, 1);
+  assert.equal(results[0].platform, 'telegram');
+  assert.equal(results[0].status, 'error');
+  assert.match(results[0].note ?? '', /Telegram exploded/);
+});
+
+test('ConnectorRegistry sweeps workspaces that have been idle', async () => {
+  const { ConnectorRegistry } = await import('../src/connectors/registry.js');
+  const registry = new ConnectorRegistry();
+  const workspaceId = createWorkspaceId();
+  registry.getOrCreateWorkspace(workspaceId);
+
+  const removed = await registry.sweepIdleWorkspaces(Date.now() + 60 * 60 * 1000, 1);
+  assert.equal(removed, 1);
+  assert.equal(await registry.sweepIdleWorkspaces(Date.now(), 60 * 60 * 1000), 0);
 });

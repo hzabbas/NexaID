@@ -342,6 +342,11 @@ export class TelegramConnector implements ProviderConnector {
       const user = imported.users.find((entity): entity is Api.User => entity instanceof Api.User);
 
       if (!user) {
+        // Nothing came back, but the import may still have created a contact: clean it up.
+        await this.client
+          .invoke(new Api.contacts.DeleteByPhones({ phones: [phone.e164] }))
+          .catch(() => undefined);
+
         return {
           platform: 'telegram',
           found: false,

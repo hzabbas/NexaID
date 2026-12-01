@@ -58,6 +58,10 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var serviceBound = false
 
+    /** Prevents a late WebView error from replacing a healthy UI with the boot-failure screen. */
+    @Volatile
+    private var pageLoaded = false
+
     @Volatile
     private var bindRequested = false
 
@@ -125,6 +129,8 @@ class MainActivity : AppCompatActivity() {
             builtInZoomControls = false
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            // The web UI uses this marker to prefer link-code pairing on a phone.
+            userAgentString = "$userAgentString NexaIDAndroid/${appVersionName()}"
         }
 
         wv.webChromeClient = WebChromeClient()
@@ -144,6 +150,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (url?.contains("127.0.0.1:4000") != true) return
+                pageLoaded = true
                 splashContainer.animate()
                     .alpha(0f)
                     .setDuration(220)
@@ -153,15 +161,22 @@ class MainActivity : AppCompatActivity() {
                     .start()
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true && !pageLoaded && !destroyed) {
+                    showBootFailure(error?.description?.toString() ?: getString(R.string.boot_failed))
+                }
+            }
+
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    statusText.text = getString(R.string.boot_failed)
-                    splashContainer.alpha = 1f
-                    splashContainer.visibility = View.VISIBLE
-                }
+                if (!destroyed) showBootFailure(getString(R.string.boot_failed))
                 return true
             }
         }
@@ -245,6 +260,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         done.await(5, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    private fun appVersionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName?.takeIf { it.isNotBlank() }
+            ?: "1.0.0"
+    } catch (_: Exception) {
+        "1.0.0"
     }
 
     private fun readLogFile(name: String, maxChars: Int = 64 * 1024): String? {
