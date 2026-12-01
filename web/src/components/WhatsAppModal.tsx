@@ -258,7 +258,7 @@ export function WhatsAppModal({
               </span>
             </div>
 
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-primary" disabled={busy || isWorking}>
               {busy ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <Smartphone size={16} aria-hidden="true" />}
               {busy ? 'Requesting code...' : 'Get link code'}
             </button>
@@ -272,7 +272,7 @@ export function WhatsAppModal({
                 ? state.message
                 : 'Generate a QR code and scan it with WhatsApp on your phone.'}
             </p>
-            <button type="button" className="btn btn-primary" onClick={handleGenerateQr} disabled={busy}>
+            <button type="button" className="btn btn-primary" onClick={handleGenerateQr} disabled={busy || isWorking}>
               {busy ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <QrCode size={16} aria-hidden="true" />}
               {busy ? 'Generating...' : 'Generate QR code'}
             </button>

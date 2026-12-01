@@ -258,6 +258,7 @@ export class WhatsAppConnector implements ProviderConnector {
     // Socket start-up runs in the background so the HTTP request always returns fast.
     void this.openSocket(generation).catch((err) => {
       if (generation !== this.sessionGeneration) return;
+      this.clearPairingTimer();
       this.setState({
         status: 'error',
         message: `WhatsApp engine failed to start: ${describeError(err)}`,
