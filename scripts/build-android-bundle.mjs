@@ -28,6 +28,9 @@ await esbuild.build({
   target: 'node18',
   format: 'cjs',
   minify: true,
+  banner: {
+    js: 'if (typeof globalThis.crypto === "undefined") { globalThis.crypto = require("crypto").webcrypto; }',
+  },
   outfile: path.join(androidAssetsDir, 'main.cjs'),
   external: ['sharp'],
   alias: {
