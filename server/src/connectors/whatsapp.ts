@@ -16,6 +16,7 @@ import { config } from '../config.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
 import { maskPhone } from '../security/workspace.js';
 import type { ConnectorState, LookupProfile, ProviderConnector } from './types.js';
+import { withTimeout } from '../lib/async.js';
 
 type StateListener = (state: ConnectorState) => void;
 
@@ -34,25 +35,6 @@ const MAX_CONTACT_CACHE = 4_000;
 
 let versionCache: { version: [number, number, number]; fetchedAt: number } | null = null;
 let versionCacheLoaded = false;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`)),
-      ms
-    );
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-}
 
 function describeError(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -170,6 +152,7 @@ export class WhatsAppConnector implements ProviderConnector {
   private pairingPhone: string | null = null;
   private pairingCodeRequested = false;
   private linked = false;
+  private restoreStarted = false;
 
   private state: ConnectorState = {
     platform: 'whatsapp',
@@ -181,6 +164,50 @@ export class WhatsAppConnector implements ProviderConnector {
     this.workspaceId = workspaceId;
     this.authDir = path.join(config.sessionStorageDir, workspaceId, 'whatsapp');
     this.onStateChange = onStateChange;
+  }
+
+  /**
+   * Restores a previously saved WhatsApp session instead of forcing users to always
+   * re-pair. If a valid session exists, the connector immediately transitions to connecting
+   * or connected without any user action. The method intentionally does not block.
+   */
+  async resume(): Promise<void> {
+    if (this.restoreStarted || this.state.status === 'connected') {
+      return;
+    }
+
+    try {
+      const credsFile = path.join(this.authDir, 'creds.json');
+      let registered = false;
+      try {
+        const credsRaw = await fs.readFile(credsFile, 'utf8');
+        const creds = JSON.parse(credsRaw);
+        registered = creds?.registered === true;
+      } catch {
+        // No existing session
+        return;
+      }
+
+      if (!registered) return;
+
+      const generation = this.sessionGeneration;
+      this.setState({
+        status: 'connecting',
+        message: 'Restoring your WhatsApp session...',
+      });
+
+      void this.openSocket(generation).catch((err) => {
+        if (generation !== this.sessionGeneration) return;
+        this.setState({
+          status: 'error',
+          message: `Could not restore WhatsApp session: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        });
+      });
+    } catch (err) {
+      // Best-effort resume; don't surface an error if file access fails
+    } finally {
+      this.restoreStarted = true;
+    }
   }
 
   getState(): ConnectorState {

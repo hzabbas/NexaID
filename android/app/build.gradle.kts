@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Optional extra ABIs for emulator diagnostics only, e.g. `gradle assembleRelease -Pnexaid.extraAbis=x86_64`.
+// Release builds stay arm64-v8a + armeabi-v7a.
+val extraAbis = (project.findProperty("nexaid.extraAbis") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?: emptyList()
+
 android {
     namespace = "com.abbashz.nexaid"
     compileSdk = 35
@@ -12,7 +20,8 @@ android {
         applicationId = "com.abbashz.nexaid"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
+        // Higher than the replaced v1.0.10 build (code 4) so Android still treats this as an update.
+        versionCode = 5
         versionName = "1.0.0"
 
         externalNativeBuild {
@@ -27,13 +36,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
-            // Optional extra ABI for emulator diagnostics, e.g. -Pnexaid.extraAbis=x86_64
-            (findProperty("nexaid.extraAbis") as String?)
-                ?.split(',')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.forEach { include(it) }
+            include("arm64-v8a", "armeabi-v7a", *extraAbis.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -89,7 +92,7 @@ android {
             pickFirsts += listOf(
                 "lib/arm64-v8a/libc++_shared.so",
                 "lib/armeabi-v7a/libc++_shared.so"
-            )
+            ) + extraAbis.map { "lib/$it/libc++_shared.so" }
         }
     }
 }

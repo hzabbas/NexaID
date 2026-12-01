@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import { withTimeout } from '../lib/async.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
 import type { TelegramConnector } from './telegram.js';
 import type { WhatsAppConnector } from './whatsapp.js';
@@ -19,22 +20,6 @@ export interface WorkspaceSession {
 
 const MAX_IDLE_MS = 2 * 60 * 60 * 1000;
 const PLATFORM_LOOKUP_TIMEOUT_MS = 40_000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out.`)), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
-}
 
 function defaultState(platform: PlatformId): ConnectorState {
   return {
@@ -76,6 +61,7 @@ export class ConnectorRegistry {
     };
 
     this.workspaces.set(workspaceId, session);
+    void this.resumeWhatsAppSession(session);
     return session;
   }
 
@@ -109,6 +95,9 @@ export class ConnectorRegistry {
           `WhatsApp engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`
         );
       }
+    } else {
+      // Resume existing connector if possible
+      void this.resumeWhatsAppSession(session);
     }
     return session.whatsapp;
   }
@@ -171,6 +160,17 @@ export class ConnectorRegistry {
     const results = await Promise.all(tasks);
     this.emitToWorkspace(session, { type: 'lookup:complete', lookupId });
     return results;
+  }
+
+  /**
+   * Restores previously saved WhatsApp sessions on load instead of forcing users to
+   * re-link every time they open the app. Resume happens automatically, so the UI remains in
+   * the connecting or connected state without user intervention.
+   */
+  private async resumeWhatsAppSession(session: WorkspaceSession): Promise<void> {
+    if (session.whatsapp) {
+      void session.whatsapp.resume().catch(() => undefined);
+    }
   }
 
   async disconnectAll(workspaceId: string): Promise<void> {

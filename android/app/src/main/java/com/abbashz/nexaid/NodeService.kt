@@ -4,37 +4,25 @@ import android.app.Service
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
-import java.io.File
+import android.os.Process
 
-/**
- * Hosts the embedded Node.js runtime in its own `:node` process so a native crash cannot take
- * the UI down with it. `START_STICKY` lets Android respawn the process after a fatal exit.
- */
 class NodeService : Service() {
     private val localBinder = Binder()
 
-    override fun onCreate() {
-        super.onCreate()
-        ensureEngineStarted()
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureEngineStarted()
-        return START_STICKY
-    }
-
     override fun onBind(intent: Intent?): IBinder {
-        ensureEngineStarted()
-        return localBinder
-    }
-
-    private fun ensureEngineStarted() {
-        NodeRuntime.ensureStarted(this) { error ->
+        NodeRuntime.ensureStarted(this) { reason, restartable ->
+            val logFile = java.io.File(filesDir, NodeRuntime.BOOT_LOG_FILE)
             try {
-                File(filesDir, "node-boot.log").appendText("[FATAL] $error\n")
+                logFile.appendText("[FATAL] $reason\n")
             } catch (_: Exception) {
                 // Ignore log write failures
             }
+            if (restartable) {
+                // node::Start cannot run twice in one process. End this :node process so the
+                // next bind from MainActivity gets a fresh process and a fresh Node runtime.
+                Process.killProcess(Process.myPid())
+            }
         }
+        return localBinder
     }
 }

@@ -34,6 +34,7 @@
             android:textStyle="bold" />
 
         <ProgressBar
+            android:id="@+id/splash_progress"
             style="?android:attr/progressBarStyleSmall"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -50,16 +51,49 @@
             android:textColor="#8B9BB4"
             android:textSize="13sp" />
 
-        <Button
-            android:id="@+id/splash_retry_button"
+        <ScrollView
+            android:id="@+id/splash_log_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="16dp"
+            android:layout_weight="1"
+            android:background="#0B1322"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/splash_log_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textColor="#CBD5E1"
+                android:textIsSelectable="true"
+                android:textSize="11sp" />
+
+        </ScrollView>
+
+        <LinearLayout
+            android:id="@+id/splash_actions"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:backgroundTint="#1E88FF"
-            android:minWidth="140dp"
-            android:text="@string/retry"
-            android:textColor="#FFFFFF"
-            android:visibility="gone" />
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/splash_retry_button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/boot_retry" />
+
+            <Button
+                android:id="@+id/splash_copy_button"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="@string/boot_copy_log" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

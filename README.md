@@ -36,7 +36,7 @@ NexaID/
 │   │   ├── connectors/           # Telegram (GramJS), WhatsApp (Baileys), registry
 │   │   ├── phone/                # E.164 normalization (libphonenumber-js)
 │   │   ├── routes/               # REST endpoints
-│   │   └── security/             # Workspace validation, AES-256-GCM, rate limiter
+│   │   └── security/             # Workspace validation, rate limiter
 │   └── tests/                    # Unit tests
 ├── web/                          # React + Vite + TypeScript frontend
 │   └── src/

@@ -103,13 +103,13 @@ Java_com_abbashz_nexaid_NodeRuntime_startNodeNative(
     jstring cacheDir,
     jstring sessionDir,
     jstring webDistDir,
-    jstring sessionSecret,
     jstring logFilePath
 ) {
     if (logFilePath) {
         const char* utf = env->GetStringUTFChars(logFilePath, nullptr);
         if (utf) {
             boot_log_path = utf;
+            setenv("NEXAID_BOOT_LOG", utf, 1);
             env->ReleaseStringUTFChars(logFilePath, utf);
             // Keep the previous run's log so a crash can be inspected after a restart.
             const std::string previous_log = boot_log_path + ".prev";
@@ -142,7 +142,6 @@ Java_com_abbashz_nexaid_NodeRuntime_startNodeNative(
     setenv("WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD", "1", 1);
     set_env_jstring(env, "SESSION_STORAGE_DIR", sessionDir);
     set_env_jstring(env, "WEB_DIST_DIR", webDistDir);
-    set_env_jstring(env, "SESSION_SECRET", sessionSecret);
 
     const jsize count = env->GetArrayLength(arguments);
     std::vector<std::string> arg_strings;

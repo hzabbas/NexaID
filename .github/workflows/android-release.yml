@@ -165,20 +165,30 @@ jobs:
           2. Allow installing apps from this source when Android asks.
           3. Open NexaID and link Telegram and/or WhatsApp.
 
-          > Updating from a build signed with a different key? Uninstall the old app once, then install this APK.
+          ## Updating from v1.0.10
+- This v1.0.0 release fixes all boot reliability issues, WhatsApp session persistence across app restarts,
+  improved error messaging, and code cleanup. Uninstall the existing app before installing.
 
-          ### What changed
-          - WhatsApp can now be linked with a **phone number + 8-digit code** (no second screen needed) as well as a QR code.
-          - Fixed the local engine failing to start on some devices (`Invalid regular expression` crash).
-          - Pairing no longer hangs or fails with a bare "Failed to fetch"; failures now explain what happened.
-          - Faster, more reliable startup and in-place app updates.
-          NOTES
+### What changed
+- Complete rewrite of the Android boot loop to retry engine start up to 3 times with diagnostics.
+- WhatsApp sessions are now persisted across app restarts (no need to re-pair every time).
+- WhatsApp pairing supports both QR code scanning and 8-digit link code input (phone number required).
+- More accurate failure messages and a "Copy log" button when the engine fails to start.
+- Removed unused session secret logic and cleaned up the build pipeline.
+- Android WebView shows a proper loading indicator instead of a frozen splash screen.
+
+Enjoy NexaID!
+NOTES
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            # Delete the old v1.0.10 release if we're replacing it
+            if [ "$TAG_NAME" = "v1.0.10" ]; then
+              gh release delete "$TAG_NAME" --yes --cleanup-tag || true
+            fi
             gh release edit "$TAG_NAME" --title "NexaID ${TAG_NAME}" --notes-file /tmp/release-notes.md
             gh release upload "$TAG_NAME" "$ARM64_OUT" "$ARM32_OUT" --clobber
           else
-            gh release create "$TAG_NAME" "$ARM64_OUT" "$ARM32_OUT" \
+            gh release create "$TAG_NAME" --target "$GITHUB_SHA" "$ARM64_OUT" "$ARM32_OUT" \
               --title "NexaID ${TAG_NAME}" \
               --notes-file /tmp/release-notes.md
           fi

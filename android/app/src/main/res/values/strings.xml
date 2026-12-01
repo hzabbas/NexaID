@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NexaID</string>
-    <string name="booting_runtime">Starting local engine…</string>
-    <string name="boot_failed">The local NexaID engine did not start. Tap Retry.</string>
-    <string name="retry">Retry</string>
+    <string name="booting_runtime">Starting local engine...</string>
+    <string name="boot_failed">The local NexaID engine could not start. Tap Retry; if it keeps failing, copy the log.</string>
+    <string name="boot_waiting">%1$s (%2$ds)</string>
+    <string name="boot_restarting">Engine stopped, restarting (attempt %1$d of %2$d)...</string>
+    <string name="boot_timed_out">The local engine did not respond within %1$d seconds.</string>
+    <string name="boot_retry">Retry</string>
+    <string name="boot_copy_log">Copy log</string>
+    <string name="boot_collecting_log">Collecting diagnostics...</string>
+    <string name="boot_log_copied">Boot log copied</string>
 </resources>
