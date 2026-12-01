@@ -1,0 +1,94 @@
+export type PlatformId = 'telegram' | 'whatsapp';
+
+export type ConnectorStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'pending_code'
+  | 'pending_password'
+  | 'pending_qr'
+  | 'connected'
+  | 'error';
+
+export interface ConnectorState {
+  platform: PlatformId;
+  status: ConnectorStatus;
+  accountLabel?: string;
+  phoneMasked?: string;
+  qrDataUrl?: string;
+  message?: string;
+  updatedAt: string;
+}
+
+export interface QuotaSnapshot {
+  limit: number;
+  used: number;
+  remaining: number;
+  resetAt: string;
+  cooldownMs: number;
+}
+
+export interface ServerCapabilities {
+  hasDefaultTelegramApi: boolean;
+  platforms: PlatformId[];
+  comingSoonPlatforms: string[];
+}
+
+export interface WorkspaceBootstrap {
+  workspaceId: string;
+  states: Record<PlatformId, ConnectorState>;
+  quota: QuotaSnapshot;
+  serverCapabilities: ServerCapabilities;
+}
+
+export interface NormalizedPhone {
+  e164: string;
+  digits: string;
+  international: string;
+  country?: string;
+}
+
+export type LookupResultStatus =
+  | 'found'
+  | 'not_found'
+  | 'privacy_restricted'
+  | 'not_connected'
+  | 'error';
+
+export interface LookupProfile {
+  platform: PlatformId;
+  found: boolean;
+  status: LookupResultStatus;
+  displayName?: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
+  userId?: string;
+  bio?: string;
+  avatarDataUrl?: string;
+  phone?: string;
+  lastSeen?: string;
+  isBot?: boolean;
+  isVerified?: boolean;
+  isPremium?: boolean;
+  isBusiness?: boolean;
+  businessDetails?: {
+    category?: string;
+    description?: string;
+    website?: string;
+    address?: string;
+  };
+  note?: string;
+  fetchedAt: string;
+}
+
+export type ServerEvent =
+  | { type: 'connector:state'; state: ConnectorState }
+  | { type: 'lookup:result'; lookupId: string; result: LookupProfile }
+  | { type: 'lookup:complete'; lookupId: string };
+
+export interface LookupResponse {
+  lookupId: string;
+  phone: NormalizedPhone;
+  results: LookupProfile[];
+  quota: QuotaSnapshot;
+}

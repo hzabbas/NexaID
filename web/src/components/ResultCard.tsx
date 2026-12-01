@@ -1,0 +1,219 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  MessageCircle,
+  Send,
+  ShieldAlert,
+  UserX,
+} from 'lucide-react';
+import type { LookupProfile, PlatformId } from '../types';
+
+interface ResultCardProps {
+  platform: PlatformId;
+  loading: boolean;
+  result?: LookupProfile;
+}
+
+export function ResultCard({ platform, loading, result }: ResultCardProps) {
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  const platformName = platform === 'telegram' ? 'Telegram' : 'WhatsApp';
+
+  const copyValue = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(key);
+      setTimeout(() => setCopiedField(null), 1500);
+    } catch {
+      // Clipboard write may be unavailable in insecure contexts
+    }
+  };
+
+  if (loading && !result) {
+    return (
+      <article className="glass-panel result-card" aria-busy="true">
+        <div className="result-card-head">
+          <div className="connector-identity">
+            <div className={`platform-badge-icon ${platform}`} aria-hidden="true">
+              {platform === 'telegram' ? <Send size={20} /> : <MessageCircle size={20} />}
+            </div>
+            <strong>{platformName}</strong>
+          </div>
+          <span className="status-chip pending">Querying Live...</span>
+        </div>
+        <div className="skeleton-line" style={{ width: '65%' }} />
+        <div className="skeleton-line" style={{ width: '90%' }} />
+        <div className="skeleton-line" style={{ width: '50%' }} />
+      </article>
+    );
+  }
+
+  if (!result) {
+    return null;
+  }
+
+  const initial = (result.displayName || platformName).slice(0, 1).toUpperCase();
+
+  return (
+    <article className="glass-panel result-card">
+      <div className="result-card-head">
+        <div className="connector-identity">
+          <div className={`platform-badge-icon ${platform}`} aria-hidden="true">
+            {platform === 'telegram' ? <Send size={20} /> : <MessageCircle size={20} />}
+          </div>
+          <strong>{platformName}</strong>
+        </div>
+
+        {result.found ? (
+          <span className="status-chip connected">Account Found</span>
+        ) : result.status === 'not_connected' ? (
+          <span className="status-chip disconnected">Not Connected</span>
+        ) : result.status === 'error' ? (
+          <span className="status-chip error">Error</span>
+        ) : (
+          <span className="status-chip disconnected">Not Found</span>
+        )}
+      </div>
+
+      {result.found ? (
+        <>
+          <div className="result-profile-hero">
+            {result.avatarDataUrl ? (
+              <img
+                src={result.avatarDataUrl}
+                alt={`${result.displayName || platformName} avatar`}
+                className="avatar-frame"
+              />
+            ) : (
+              <div className="avatar-frame" aria-hidden="true">
+                {initial}
+              </div>
+            )}
+
+            <div style={{ minWidth: 0 }}>
+              <h3 className="profile-name">{result.displayName || 'Unnamed Account'}</h3>
+
+              {result.username && (
+                <a
+                  href={`https://t.me/${result.username}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="profile-handle"
+                >
+                  @{result.username}
+                  <ExternalLink size={13} aria-hidden="true" />
+                </a>
+              )}
+
+              <div className="badge-strip">
+                {result.isVerified && <span className="mini-badge">Verified</span>}
+                {result.isPremium && <span className="mini-badge">Premium</span>}
+                {result.isBusiness && <span className="mini-badge">Business</span>}
+                {result.isBot && <span className="mini-badge">Bot</span>}
+              </div>
+            </div>
+          </div>
+
+          <dl className="details-dl">
+            {result.bio && (
+              <div className="details-row">
+                <dt>Bio / About</dt>
+                <dd>{result.bio}</dd>
+              </div>
+            )}
+
+            {result.userId && (
+              <div className="details-row">
+                <dt>Platform ID</dt>
+                <dd style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <code>{result.userId}</code>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ minHeight: 30, padding: '0.2rem 0.5rem' }}
+                    onClick={() => copyValue('id', result.userId!)}
+                    aria-label={`Copy ${platformName} ID`}
+                  >
+                    {copiedField === 'id' ? <Check size={14} /> : <Copy size={14} />}
+                  </button>
+                </dd>
+              </div>
+            )}
+
+            {result.phone && (
+              <div className="details-row">
+                <dt>Phone</dt>
+                <dd>{result.phone}</dd>
+              </div>
+            )}
+
+            {result.lastSeen && (
+              <div className="details-row">
+                <dt>Activity / Status</dt>
+                <dd>{result.lastSeen}</dd>
+              </div>
+            )}
+
+            {result.businessDetails?.category && (
+              <div className="details-row">
+                <dt>Business Category</dt>
+                <dd>{result.businessDetails.category}</dd>
+              </div>
+            )}
+
+            {result.businessDetails?.website && (
+              <div className="details-row">
+                <dt>Website</dt>
+                <dd>
+                  <a
+                    href={result.businessDetails.website}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: 'var(--accent-cyan)' }}
+                  >
+                    {result.businessDetails.website}
+                  </a>
+                </dd>
+              </div>
+            )}
+
+            {result.businessDetails?.address && (
+              <div className="details-row">
+                <dt>Business Address</dt>
+                <dd>{result.businessDetails.address}</dd>
+              </div>
+            )}
+
+            {result.note && (
+              <div className="details-row">
+                <dt>Note</dt>
+                <dd style={{ color: 'var(--text-muted)' }}>{result.note}</dd>
+              </div>
+            )}
+          </dl>
+        </>
+      ) : (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '0.75rem',
+            color: 'var(--text-muted)',
+            paddingBlock: '0.5rem',
+          }}
+        >
+          {result.status === 'error' ? (
+            <ShieldAlert size={20} color="#fca5a5" aria-hidden="true" />
+          ) : (
+            <UserX size={20} aria-hidden="true" />
+          )}
+          <p style={{ margin: 0, fontSize: '0.92rem' }}>
+            {result.note || `No public ${platformName} profile found for this number.`}
+          </p>
+        </div>
+      )}
+    </article>
+  );
+}

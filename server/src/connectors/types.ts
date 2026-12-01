@@ -1,0 +1,67 @@
+import type { NormalizedPhone } from '../phone/normalize.js';
+
+/**
+ * Supported messenger platforms in NexaID MVP.
+ * Designed as an extensible union so additional connectors (e.g., Bale) can be plugged in later.
+ */
+export type PlatformId = 'telegram' | 'whatsapp';
+
+export type ConnectorStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'pending_code'
+  | 'pending_password'
+  | 'pending_qr'
+  | 'connected'
+  | 'error';
+
+export interface ConnectorState {
+  platform: PlatformId;
+  status: ConnectorStatus;
+  accountLabel?: string;
+  phoneMasked?: string;
+  qrDataUrl?: string;
+  message?: string;
+  updatedAt: string;
+}
+
+export type LookupResultStatus =
+  | 'found'
+  | 'not_found'
+  | 'privacy_restricted'
+  | 'not_connected'
+  | 'error';
+
+export interface LookupProfile {
+  platform: PlatformId;
+  found: boolean;
+  status: LookupResultStatus;
+  displayName?: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
+  userId?: string;
+  bio?: string;
+  avatarDataUrl?: string;
+  phone?: string;
+  lastSeen?: string;
+  isBot?: boolean;
+  isVerified?: boolean;
+  isPremium?: boolean;
+  isBusiness?: boolean;
+  businessDetails?: {
+    category?: string;
+    description?: string;
+    website?: string;
+    address?: string;
+  };
+  note?: string;
+  fetchedAt: string;
+}
+
+export interface ProviderConnector {
+  readonly platform: PlatformId;
+  getState(): ConnectorState;
+  lookup(phone: NormalizedPhone): Promise<LookupProfile>;
+  disconnect(): Promise<void>;
+}
