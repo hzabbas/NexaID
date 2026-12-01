@@ -28,6 +28,12 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a")
+            // Optional extra ABI for emulator diagnostics, e.g. -Pnexaid.extraAbis=x86_64
+            (findProperty("nexaid.extraAbis") as String?)
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.forEach { include(it) }
             isUniversalApk = false
         }
     }
