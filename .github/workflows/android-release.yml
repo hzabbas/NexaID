@@ -170,13 +170,21 @@ jobs:
             accepted, WhatsApp closes the socket to finish the device link; that close was treated
             as a failure, which wiped the freshly created session and sent the screen back to step
             one. The session is now kept and the app reconnects to complete the link.
+          - **The dialog can no longer sit on "Connecting..." forever.** If a code request failed
+            while an older code was still on screen, nothing ever moved the state again. The
+            attempt now always ends within about a minute, with a readable error.
+          - **"Cancel" no longer signs you out.** Aborting an attempt used to call the real
+            WhatsApp logout; it now cancels only the pending attempt.
+          - **Telegram stays signed in.** The MTProto session is saved and restored, so an engine
+            restart no longer forces you to log in to Telegram again.
           - The link code stays on screen while the socket reconnects, instead of disappearing.
           - A slow HTTP response can no longer overwrite a newer live state and roll the UI back.
           - A saved WhatsApp session is restored on launch even if the WhatsApp dialog is never
             opened, and linked accounts are no longer disconnected after two hours in the
             background.
-          - The app recovers by itself when Android restarts the embedded engine, instead of
-            showing "reconnecting" until it is force-closed.
+          - **The app no longer restarts its engine just because it was slow.** The watchdog now
+            only restarts a process that is actually gone, and only while the app is on screen —
+            previously a backgrounded or busy engine was killed, which dropped every session.
           - Rotating the phone or changing system font size / dark mode no longer reloads the UI
             and loses the dialog you were in.
           - A pure-JS TextDecoder is installed on the ICU-less embedded engine, so the WhatsApp
