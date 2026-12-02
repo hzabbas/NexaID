@@ -96,7 +96,7 @@ jobs:
         run: |
           mkdir -p android/app/libs/libnode
           curl -fsSL -L \
-            https://github.com/nodejs/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip \
+            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip \
             -o /tmp/nodejs-mobile-android.zip
           unzip -q /tmp/nodejs-mobile-android.zip -d android/app/libs/libnode
           rm -f /tmp/nodejs-mobile-android.zip
