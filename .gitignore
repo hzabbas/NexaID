@@ -45,3 +45,6 @@ skills-lock.json
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# Agent workspace notes (local only)
+.workbuddy-ai/
