@@ -1,4 +1,7 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { WebSocket } from 'ws';
+import { config } from '../config.js';
 import { withTimeout } from '../lib/async.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
 import type { TelegramConnector } from './telegram.js';
@@ -20,12 +23,22 @@ export interface WorkspaceSession {
 
 const MAX_IDLE_MS = 2 * 60 * 60 * 1000;
 const PLATFORM_LOOKUP_TIMEOUT_MS = 40_000;
+/** Long enough that the HTTP bootstrap response is on the wire before the chunk loads. */
+const RESTORE_DELAY_MS = 1_500;
+
+/**
+ * Stable timestamp for "never touched" states. Using the process start time (instead of
+ * `Date.now()` on every call) keeps default states comparable, so a client can always tell a
+ * real transition from a placeholder.
+ */
+const PROCESS_STARTED_AT = new Date().toISOString();
 
 function defaultState(platform: PlatformId): ConnectorState {
   return {
     platform,
     status: 'disconnected',
-    updatedAt: new Date().toISOString(),
+    updatedAt: PROCESS_STARTED_AT,
+    revision: 0,
   };
 }
 
@@ -61,7 +74,9 @@ export class ConnectorRegistry {
     };
 
     this.workspaces.set(workspaceId, session);
-    void this.resumeWhatsAppSession(session);
+    // Deferred so the first paint is never blocked by loading the connector chunks, and
+    // skipped entirely when this workspace has no saved session to restore.
+    scheduleRestore(() => this.restoreWhatsAppSession(session));
     return session;
   }
 
@@ -95,9 +110,9 @@ export class ConnectorRegistry {
           `WhatsApp engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`
         );
       }
-    } else {
-      // Resume existing connector if possible
-      void this.resumeWhatsAppSession(session);
+      // Resume is idempotent and never touches an in-flight pairing, so it is safe to call
+      // right after construction.
+      void session.whatsapp.resume().catch(() => undefined);
     }
     return session.whatsapp;
   }
@@ -163,13 +178,27 @@ export class ConnectorRegistry {
   }
 
   /**
-   * Restores previously saved WhatsApp sessions on load instead of forcing users to
-   * re-link every time they open the app. Resume happens automatically, so the UI remains in
-   * the connecting or connected state without user intervention.
+   * Restores a previously saved WhatsApp session so users do not have to re-link every time the
+   * app starts. Loading the Baileys chunk is only worth it when credentials actually exist on
+   * disk, so the filesystem is checked first.
    */
-  private async resumeWhatsAppSession(session: WorkspaceSession): Promise<void> {
+  private async restoreWhatsAppSession(session: WorkspaceSession): Promise<void> {
     if (session.whatsapp) {
       void session.whatsapp.resume().catch(() => undefined);
+      return;
+    }
+
+    try {
+      await fs.access(path.join(config.sessionStorageDir, session.workspaceId, 'whatsapp', 'creds.json'));
+    } catch {
+      return;
+    }
+
+    try {
+      const connector = await this.getWhatsApp(session.workspaceId);
+      await connector.resume();
+    } catch {
+      // A failed restore must never break workspace bootstrap
     }
   }
 
@@ -182,12 +211,26 @@ export class ConnectorRegistry {
     ]);
   }
 
-  /** Drops idle workspaces (no sockets, no recent activity) to keep memory flat. */
+  /**
+   * Drops idle workspaces (no sockets, no recent activity) to keep memory flat.
+   * Workspaces that still hold a live messenger session are kept: re-linking a device is a
+   * visible, disruptive action for the user, so backgrounding the app must not trigger it.
+   */
   async sweepIdleWorkspaces(now = Date.now(), maxIdleMs = MAX_IDLE_MS): Promise<number> {
     let removed = 0;
     for (const [workspaceId, session] of this.workspaces) {
       if (session.sockets.size > 0) continue;
       if (now - session.lastActiveAt < maxIdleMs) continue;
+
+      const holdsLiveSession = [session.telegram, session.whatsapp].some((connector) => {
+        if (!connector) return false;
+        const status = connector.getState().status;
+        return status === 'connected' || status === 'connecting';
+      });
+      if (holdsLiveSession) {
+        session.lastActiveAt = now;
+        continue;
+      }
 
       this.workspaces.delete(workspaceId);
       removed += 1;
@@ -202,4 +245,13 @@ export class ConnectorRegistry {
     }
     return removed;
   }
+}
+
+/** Runs a restore task after the request that created the workspace has been answered. */
+function scheduleRestore(task: () => Promise<void>): void {
+  const timer = setTimeout(() => {
+    void task().catch(() => undefined);
+  }, RESTORE_DELAY_MS);
+  // Never keep the embedded engine alive just to restore a session.
+  timer.unref?.();
 }

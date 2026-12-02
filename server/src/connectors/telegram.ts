@@ -35,10 +35,12 @@ export class TelegramConnector implements ProviderConnector {
   private pendingPhoneCodeHash: string | undefined;
   private pendingPasswordResolver: ((password: string) => void) | null = null;
   private pendingPasswordRejecter: ((err: Error) => void) | null = null;
+  private revision = 0;
   private state: ConnectorState = {
     platform: 'telegram',
     status: 'disconnected',
     updatedAt: new Date().toISOString(),
+    revision: 0,
   };
 
   private readonly onStateChange: StateListener;
@@ -51,11 +53,13 @@ export class TelegramConnector implements ProviderConnector {
     return { ...this.state };
   }
 
-  private setState(partial: Omit<ConnectorState, 'platform' | 'updatedAt'>): void {
+  private setState(partial: Omit<ConnectorState, 'platform' | 'updatedAt' | 'revision'>): void {
+    this.revision += 1;
     this.state = {
       platform: 'telegram',
       ...partial,
       updatedAt: new Date().toISOString(),
+      revision: this.revision,
     };
     this.onStateChange(this.getState());
   }

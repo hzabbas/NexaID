@@ -26,6 +26,12 @@ export interface ConnectorState {
   pairingCode?: string;
   message?: string;
   updatedAt: string;
+  /**
+   * Monotonic per-connector counter. Every state change bumps it so clients can drop updates
+   * that arrive out of order (a REST snapshot racing a WebSocket push, a replayed frame, or a
+   * reconnect delivering an older state than the one already on screen).
+   */
+  revision: number;
 }
 
 export type LookupResultStatus =

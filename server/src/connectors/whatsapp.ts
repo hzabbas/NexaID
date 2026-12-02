@@ -26,6 +26,11 @@ export type WhatsAppPairingMode = 'qr' | 'phone';
 const MAX_RECONNECT_ATTEMPTS = 4;
 const RECONNECT_BACKOFF_MS = [1_000, 2_500, 5_000, 8_000];
 const PAIRING_TIMEOUT_MS = 60_000;
+/**
+ * A link code lives for about a minute on WhatsApp's side. Past this age a reconnect asks for
+ * a brand new code instead of putting a dead one back on screen.
+ */
+const PAIRING_CODE_REFRESH_MS = 90_000;
 const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const VERSION_LOOKUP_TIMEOUT_MS = 4_000;
 const LOOKUP_TIMEOUT_MS = 20_000;
@@ -45,6 +50,46 @@ function describeError(error: unknown): string {
 function formatPairingCode(code: string): string {
   const clean = code.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   return clean.length === 8 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+}
+
+/**
+ * What the connector should do when WhatsApp closes the socket.
+ *
+ * `logged_out` and `invalid_session` are the only cases where the stored credentials are
+ * genuinely unusable, so they are the only cases that wipe them.
+ */
+export type DisconnectAction =
+  | 'logged_out'
+  | 'invalid_session'
+  | 'forbidden'
+  | 'reconnect';
+
+/**
+ * Classifies a socket close.
+ *
+ * Only two conditions actually invalidate stored credentials: WhatsApp logged the device out,
+ * or it rejected the session/device pairing. Everything else — including the close that follows
+ * a *successful* pairing — is a transport-level drop that must be reconnected.
+ *
+ * That last case is the one this app used to get wrong. After the user types the link code,
+ * WhatsApp confirms the link and immediately closes the socket so the client reconnects with the
+ * new credentials. Baileys reports that close as `connectionClosed` (428), because it originates
+ * from the WebSocket `close` event, and not as `restartRequired` (515). Treating every non-515
+ * close during pairing as a failure wiped the credentials that had just been created and threw
+ * the UI back to the phone-number form.
+ */
+export function classifyDisconnect(statusCode: number | undefined): DisconnectAction {
+  if (statusCode === DisconnectReason.loggedOut) return 'logged_out';
+  if (
+    statusCode === DisconnectReason.badSession ||
+    statusCode === DisconnectReason.multideviceMismatch ||
+    statusCode === 405
+  ) {
+    return 'invalid_session';
+  }
+  if (statusCode === DisconnectReason.forbidden) return 'forbidden';
+
+  return 'reconnect';
 }
 
 const versionCacheFile = path.join(config.sessionStorageDir, 'wa-version.json');
@@ -151,13 +196,20 @@ export class WhatsAppConnector implements ProviderConnector {
   private pairingMode: WhatsAppPairingMode = 'qr';
   private pairingPhone: string | null = null;
   private pairingCodeRequested = false;
+  private pairingCodeIssuedAt = 0;
+  /** True from the moment a pairing attempt starts until it succeeds or fails for good. */
+  private pairingActive = false;
+  /** Set as soon as WhatsApp confirms the device link, before the socket is reopened. */
+  private deviceRegistered = false;
   private linked = false;
   private restoreStarted = false;
+  private revision = 0;
 
   private state: ConnectorState = {
     platform: 'whatsapp',
     status: 'disconnected',
     updatedAt: new Date().toISOString(),
+    revision: 0,
   };
 
   constructor(workspaceId: string, onStateChange: StateListener) {
@@ -172,9 +224,12 @@ export class WhatsAppConnector implements ProviderConnector {
    * or connected without any user action. The method intentionally does not block.
    */
   async resume(): Promise<void> {
-    if (this.restoreStarted || this.state.status === 'connected') {
-      return;
-    }
+    // Mark synchronously: callers fire this without awaiting, so a late second call would
+    // otherwise start a second socket and could overwrite an in-flight pairing state.
+    if (this.restoreStarted || this.pairingActive || this.linked) return;
+    this.restoreStarted = true;
+
+    if (this.state.status === 'connected') return;
 
     try {
       const credsFile = path.join(this.authDir, 'creds.json');
@@ -189,8 +244,11 @@ export class WhatsAppConnector implements ProviderConnector {
       }
 
       if (!registered) return;
+      // A pairing may have started while the credentials were being read.
+      if (this.pairingActive) return;
 
       const generation = this.sessionGeneration;
+      this.deviceRegistered = true;
       this.setState({
         status: 'connecting',
         message: 'Restoring your WhatsApp session...',
@@ -200,13 +258,11 @@ export class WhatsAppConnector implements ProviderConnector {
         if (generation !== this.sessionGeneration) return;
         this.setState({
           status: 'error',
-          message: `Could not restore WhatsApp session: ${err instanceof Error ? err.message : 'Unknown error'}`,
+          message: `Could not restore WhatsApp session: ${describeError(err)}`,
         });
       });
-    } catch (err) {
+    } catch {
       // Best-effort resume; don't surface an error if file access fails
-    } finally {
-      this.restoreStarted = true;
     }
   }
 
@@ -214,11 +270,13 @@ export class WhatsAppConnector implements ProviderConnector {
     return { ...this.state };
   }
 
-  private setState(partial: Omit<ConnectorState, 'platform' | 'updatedAt'>): void {
+  private setState(partial: Omit<ConnectorState, 'platform' | 'updatedAt' | 'revision'>): void {
+    this.revision += 1;
     this.state = {
       platform: 'whatsapp',
       ...partial,
       updatedAt: new Date().toISOString(),
+      revision: this.revision,
     };
     this.onStateChange(this.getState());
   }
@@ -237,6 +295,7 @@ export class WhatsAppConnector implements ProviderConnector {
       if (generation !== this.sessionGeneration) return;
       if (this.state.status === 'pending_qr' || this.state.status === 'pending_pair_code') return;
       if (this.state.status === 'connected') return;
+      this.pairingActive = false;
       this.setState({
         status: 'error',
         message:
@@ -253,9 +312,13 @@ export class WhatsAppConnector implements ProviderConnector {
     await this.teardownSocket();
     await this.wipeAuthDirectory();
 
+    this.restoreStarted = true;
     this.reconnectAttempts = 0;
     this.linked = false;
+    this.deviceRegistered = false;
     this.pairingCodeRequested = false;
+    this.pairingCodeIssuedAt = 0;
+    this.pairingActive = true;
     this.pairingMode = mode;
     this.pairingPhone = phoneDigits ?? null;
 
@@ -272,6 +335,7 @@ export class WhatsAppConnector implements ProviderConnector {
     try {
       await fs.mkdir(this.authDir, { recursive: true });
     } catch (err) {
+      this.pairingActive = false;
       this.setState({
         status: 'error',
         message: `Unable to create the WhatsApp session folder: ${describeError(err)}`,
@@ -286,6 +350,7 @@ export class WhatsAppConnector implements ProviderConnector {
     void this.openSocket(generation).catch((err) => {
       if (generation !== this.sessionGeneration) return;
       this.clearPairingTimer();
+      this.pairingActive = false;
       this.setState({
         status: 'error',
         message: `WhatsApp engine failed to start: ${describeError(err)}`,
@@ -300,6 +365,16 @@ export class WhatsAppConnector implements ProviderConnector {
 
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
     if (generation !== this.sessionGeneration) return;
+
+    // Baileys picks "log in" versus "start a fresh pairing" purely from `creds.me`. A pairing
+    // attempt that never completed leaves a device identity WhatsApp never confirmed behind,
+    // so a reconnect would try to log in and fail. Clearing it restarts a clean handshake.
+    if (!state.creds.registered && state.creds.me) {
+      state.creds.me = undefined;
+      state.creds.pairingCode = undefined;
+      await saveCreds();
+      if (generation !== this.sessionGeneration) return;
+    }
 
     const version = await resolveWaVersion();
     if (generation !== this.sessionGeneration) return;
@@ -323,10 +398,31 @@ export class WhatsAppConnector implements ProviderConnector {
       cachedGroupMetadata: async () => undefined,
     });
 
+    // A newer attempt may have taken over while the version lookup was in flight.
+    if (generation !== this.sessionGeneration) {
+      try {
+        sock.end(undefined);
+      } catch {
+        // Ignore teardown errors on a socket that never opened
+      }
+      return;
+    }
+
+    const previous = this.sock;
     this.sock = sock;
+    if (previous && previous !== sock) {
+      try {
+        previous.end(undefined);
+      } catch {
+        // Ignore teardown errors on the replaced socket
+      }
+    }
 
     sock.ev.on('creds.update', () => {
       if (generation !== this.sessionGeneration) return;
+      if (sock.authState.creds.registered) {
+        this.deviceRegistered = true;
+      }
       void saveCreds().catch(() => undefined);
     });
 
@@ -341,8 +437,8 @@ export class WhatsAppConnector implements ProviderConnector {
       if (generation !== this.sessionGeneration) return;
       for (const update of updates) {
         if (!update.id) continue;
-        const previous = this.contactCache.get(update.id);
-        this.rememberContact({ ...(previous ?? { id: update.id }), ...update });
+        const previousContact = this.contactCache.get(update.id);
+        this.rememberContact({ ...(previousContact ?? { id: update.id }), ...update });
       }
     });
 
@@ -351,6 +447,7 @@ export class WhatsAppConnector implements ProviderConnector {
     });
 
     if (
+      this.pairingActive &&
       this.pairingMode === 'phone' &&
       this.pairingPhone &&
       !this.pairingCodeRequested &&
@@ -382,6 +479,9 @@ export class WhatsAppConnector implements ProviderConnector {
         throw new Error('Pairing was cancelled.');
       }
       if (sock.ws?.isOpen) return;
+      if (sock.ws?.isClosed || sock.ws?.isClosing) {
+        throw new Error('WhatsApp closed the connection before the code was requested.');
+      }
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
     throw new Error('WhatsApp did not open a connection in time.');
@@ -405,6 +505,7 @@ export class WhatsAppConnector implements ProviderConnector {
       if (generation !== this.sessionGeneration) return;
 
       this.clearPairingTimer();
+      this.pairingCodeIssuedAt = Date.now();
       this.setState({
         status: 'pending_pair_code',
         pairingCode: formatPairingCode(code),
@@ -414,6 +515,11 @@ export class WhatsAppConnector implements ProviderConnector {
       });
     } catch (err) {
       if (generation !== this.sessionGeneration) return;
+      // A transport drop is not a refusal: the close handler reconnects and requests a new
+      // code. Only a genuine refusal from WhatsApp ends the attempt here.
+      if (this.isTransientSocketError(err)) return;
+
+      this.pairingActive = false;
       await this.teardownSocket();
       await this.wipeAuthDirectory();
       this.setState({
@@ -423,6 +529,19 @@ export class WhatsAppConnector implements ProviderConnector {
     }
   }
 
+  /** Timeouts and closed sockets mean "try again", not "WhatsApp said no". */
+  private isTransientSocketError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    const message = err.message.toLowerCase();
+    return (
+      message.includes('timed out') ||
+      message.includes('closed the connection') ||
+      message.includes('connection closed') ||
+      message.includes('connection terminated') ||
+      message.includes('not open')
+    );
+  }
+
   private async handleConnectionUpdate(
     generation: number,
     sock: WASocket,
@@ -430,13 +549,19 @@ export class WhatsAppConnector implements ProviderConnector {
       connection?: 'connecting' | 'open' | 'close';
       lastDisconnect?: { error?: Error };
       qr?: string;
+      isNewLogin?: boolean;
     }
   ): Promise<void> {
     if (generation !== this.sessionGeneration) return;
 
-    const { connection, lastDisconnect, qr } = update;
+    const { connection, lastDisconnect, qr, isNewLogin } = update;
 
-    if (qr && this.pairingMode === 'qr') {
+    if (isNewLogin) {
+      // WhatsApp confirmed the device link; the socket restart that follows is expected.
+      this.deviceRegistered = true;
+    }
+
+    if (qr && this.pairingMode === 'qr' && this.pairingActive) {
       this.reconnectAttempts = 0;
       try {
         const qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 });
@@ -458,6 +583,7 @@ export class WhatsAppConnector implements ProviderConnector {
     if (connection === 'open') {
       this.reconnectAttempts = 0;
       this.linked = true;
+      this.pairingActive = false;
       this.clearPairingTimer();
 
       const rawId = sock.user?.id ?? '';
@@ -478,17 +604,17 @@ export class WhatsAppConnector implements ProviderConnector {
       const boomError = lastDisconnect?.error as Boom | undefined;
       const statusCode = boomError?.output?.statusCode;
       const errorMessage = boomError?.message;
+      const registered = this.deviceRegistered || sock.authState.creds.registered === true;
+      const wasPairing = this.pairingActive;
 
-      const loggedOut = statusCode === DisconnectReason.loggedOut;
-      const unusableSession =
-        statusCode === DisconnectReason.badSession ||
-        statusCode === DisconnectReason.multideviceMismatch ||
-        statusCode === 405;
+      const action = classifyDisconnect(statusCode);
 
-      if (loggedOut) {
-        const wasLinked = this.linked;
+      if (action === 'logged_out') {
+        const wasLinked = this.linked || registered;
+        this.pairingActive = false;
+        this.deviceRegistered = false;
+        await this.teardownSocket();
         await this.wipeAuthDirectory();
-        this.sock = null;
         this.linked = false;
         this.contactCache.clear();
         this.setState({
@@ -500,45 +626,34 @@ export class WhatsAppConnector implements ProviderConnector {
         return;
       }
 
-      if (unusableSession) {
+      if (action === 'invalid_session' || action === 'forbidden') {
+        this.pairingActive = false;
+        this.deviceRegistered = false;
+        await this.teardownSocket();
         await this.wipeAuthDirectory();
-        this.sock = null;
         this.linked = false;
         this.contactCache.clear();
-        // The protocol version is likely stale; refresh it for the next attempt.
-        invalidateWaVersion();
+        if (action === 'invalid_session') {
+          // The protocol version is likely stale; refresh it for the next attempt.
+          invalidateWaVersion();
+        }
         this.setState({
           status: 'error',
-          message: errorMessage
-            ? `WhatsApp rejected this session (${statusCode}): ${errorMessage}. Start a new pairing attempt.`
-            : `WhatsApp rejected this session (${statusCode}). Start a new pairing attempt.`,
+          message:
+            action === 'forbidden'
+              ? `WhatsApp blocked this attempt${errorMessage ? ` (${errorMessage})` : ''}. Try again later or use another number.`
+              : errorMessage
+                ? `WhatsApp rejected this session (${statusCode}): ${errorMessage}. Start a new pairing attempt.`
+                : `WhatsApp rejected this session (${statusCode}). Start a new pairing attempt.`,
         });
         return;
       }
 
-      const restartRequired = statusCode === DisconnectReason.restartRequired;
-
-      // A pairing attempt that closes before the account is linked cannot be repaired by
-      // reconnecting; wipe it and surface a clear failure instead of looping.
-      if (!this.linked && !restartRequired) {
-        await this.wipeAuthDirectory();
-        this.sock = null;
-        this.contactCache.clear();
-        this.setState({
-          status: 'error',
-          message: `WhatsApp closed the pairing attempt${
-            errorMessage ? ` (${errorMessage})` : ''
-          }. Check the number and try again, or scan the QR code instead.`,
-        });
-        return;
-      }
-
-      if (!restartRequired) {
-        this.reconnectAttempts += 1;
-      }
-
+      // From here on the session is still usable: reconnect without touching credentials.
+      this.reconnectAttempts += 1;
       if (this.reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
         this.sock = null;
+        this.pairingActive = false;
         this.setState({
           status: 'error',
           message: errorMessage
@@ -548,16 +663,37 @@ export class WhatsAppConnector implements ProviderConnector {
         return;
       }
 
-      const delay = restartRequired
+      // A code that is older than WhatsApp's validity window cannot be typed any more, so ask
+      // for a fresh one on the new socket. Otherwise the code on screen stays valid and the
+      // panel must not be replaced by the number form.
+      if (
+        wasPairing &&
+        !registered &&
+        this.pairingMode === 'phone' &&
+        this.pairingPhone &&
+        Date.now() - this.pairingCodeIssuedAt > PAIRING_CODE_REFRESH_MS
+      ) {
+        this.pairingCodeRequested = false;
+      }
+
+      const delay = registered
         ? 300
         : RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempts - 1, RECONNECT_BACKOFF_MS.length - 1)];
 
       this.setState({
-        status: 'connecting',
-        message: restartRequired
+        status: this.state.pairingCode ? 'pending_pair_code' : 'connecting',
+        ...(this.state.pairingCode ? { pairingCode: this.state.pairingCode } : {}),
+        phoneMasked: this.state.phoneMasked,
+        message: registered
           ? 'Finishing WhatsApp device linking...'
-          : `Reconnecting to WhatsApp (${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`,
+          : this.state.pairingCode
+            ? 'Reconnecting to WhatsApp. Your code stays valid for a few more seconds.'
+            : `Reconnecting to WhatsApp (${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...`,
       });
+
+      if (!this.state.pairingCode) {
+        this.armPairingTimer(generation);
+      }
 
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => {
@@ -610,9 +746,11 @@ export class WhatsAppConnector implements ProviderConnector {
       const jid = match.jid;
       const cachedContact = this.contactCache.get(jid);
 
-      const avatarDataUrl = await this.fetchAvatar(sock, jid);
-      const { bio, statusUpdatedAt } = await this.fetchAbout(sock, jid);
-      const business = await this.fetchBusiness(sock, jid);
+      const [avatarDataUrl, about, business] = await Promise.all([
+        this.fetchAvatar(sock, jid),
+        this.fetchAbout(sock, jid),
+        this.fetchBusiness(sock, jid),
+      ]);
 
       const displayName =
         cachedContact?.verifiedName ||
@@ -626,10 +764,10 @@ export class WhatsAppConnector implements ProviderConnector {
         status: 'found',
         displayName,
         userId: jid,
-        bio: bio ?? business?.description,
+        bio: about.bio ?? business?.description,
         avatarDataUrl,
         phone: phone.e164,
-        lastSeen: statusUpdatedAt,
+        lastSeen: about.statusUpdatedAt,
         isBusiness: Boolean(business),
         isVerified: Boolean(cachedContact?.verifiedName),
         businessDetails: business,
@@ -773,7 +911,10 @@ export class WhatsAppConnector implements ProviderConnector {
     await this.wipeAuthDirectory();
     this.contactCache.clear();
     this.linked = false;
+    this.pairingActive = false;
+    this.deviceRegistered = false;
     this.reconnectAttempts = 0;
+    this.restoreStarted = true;
     this.setState({
       status: 'disconnected',
       message: 'WhatsApp session disconnected and wiped.',

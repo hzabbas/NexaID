@@ -19,6 +19,8 @@ export interface ConnectorState {
   pairingCode?: string;
   message?: string;
   updatedAt: string;
+  /** Monotonic counter from the engine; used to discard out-of-order updates. */
+  revision: number;
 }
 
 export interface QuotaSnapshot {

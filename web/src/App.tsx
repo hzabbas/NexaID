@@ -17,6 +17,7 @@ import {
   disconnectWhatsApp,
   runPhoneLookup,
 } from './lib/api';
+import { isNewerState } from './lib/stateOrder';
 import type {
   ConnectorState,
   LookupProfile,
@@ -26,16 +27,22 @@ import type {
   ServerEvent,
 } from './types';
 
+/**
+ * Placeholder states sort below anything the engine reports (`''` is lower than any ISO
+ * timestamp), so the first real state always wins regardless of arrival order.
+ */
 const INITIAL_STATES: Record<PlatformId, ConnectorState> = {
   telegram: {
     platform: 'telegram',
     status: 'disconnected',
-    updatedAt: new Date().toISOString(),
+    updatedAt: '',
+    revision: 0,
   },
   whatsapp: {
     platform: 'whatsapp',
     status: 'disconnected',
-    updatedAt: new Date().toISOString(),
+    updatedAt: '',
+    revision: 0,
   },
 };
 
@@ -52,6 +59,8 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
   const [engineOnline, setEngineOnline] = useState(true);
+  /** Bumped whenever the embedded engine comes back, to force a fresh socket. */
+  const [engineEpoch, setEngineEpoch] = useState(0);
 
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
@@ -69,11 +78,15 @@ export function App() {
 
   const activeLookupRef = useRef<string | null>(null);
 
+  /**
+   * Single entry point for connector states. Anything older than what is already rendered is
+   * dropped, so a slow REST response can never roll the UI back a step.
+   */
   const updateConnectorState = useCallback((next: ConnectorState) => {
-    setStates((prev) => ({
-      ...prev,
-      [next.platform]: next,
-    }));
+    setStates((prev) => {
+      if (!isNewerState(next, prev[next.platform])) return prev;
+      return { ...prev, [next.platform]: next };
+    });
   }, []);
 
   const bootstrap = useCallback(async () => {
@@ -82,7 +95,14 @@ export function App() {
     try {
       const data = await bootstrapWorkspace();
       setWorkspaceId(data.workspaceId);
-      setStates(data.states);
+      setStates((prev) => ({
+        telegram: isNewerState(data.states.telegram, prev.telegram)
+          ? data.states.telegram
+          : prev.telegram,
+        whatsapp: isNewerState(data.states.whatsapp, prev.whatsapp)
+          ? data.states.whatsapp
+          : prev.whatsapp,
+      }));
       setQuota(data.quota);
       setHasDefaultTelegramApi(data.serverCapabilities.hasDefaultTelegramApi);
       setEngineOnline(true);
@@ -98,21 +118,32 @@ export function App() {
   }, [bootstrap]);
 
   // Watchdog: the embedded engine can be restarted by Android, so poll instead of assuming.
+  // A recovery (offline -> online) re-reads the workspace and forces a fresh WebSocket.
+  const engineOnlineRef = useRef(true);
   useEffect(() => {
     let cancelled = false;
     const timer = window.setInterval(async () => {
       const online = await checkEngineHealth();
       if (cancelled) return;
+
       setEngineOnline(online);
-      if (online && bootError) {
+      if (!online) {
+        engineOnlineRef.current = false;
+        return;
+      }
+
+      if (!engineOnlineRef.current) {
+        engineOnlineRef.current = true;
+        setEngineEpoch((value) => value + 1);
         void bootstrap();
       }
     }, HEALTH_POLL_MS);
+
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bootError, bootstrap]);
+  }, [bootstrap]);
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -122,20 +153,31 @@ export function App() {
     let reconnectDelay = WS_RECONNECT_MIN_MS;
     let closedByEffect = false;
 
-    const connectWs = () => {
-      socket = new WebSocket(buildWebSocketUrl(workspaceId));
+    const scheduleReconnect = () => {
+      if (closedByEffect) return;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      reconnectTimer = window.setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, WS_RECONNECT_MAX_MS);
+    };
 
-      socket.onopen = () => {
+    const connect = () => {
+      if (closedByEffect) return;
+      socket?.close();
+
+      const nextSocket = new WebSocket(buildWebSocketUrl(workspaceId));
+      socket = nextSocket;
+
+      nextSocket.onopen = () => {
         reconnectDelay = WS_RECONNECT_MIN_MS;
       };
 
-      socket.onmessage = (event) => {
+      nextSocket.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data) as ServerEvent;
           if (payload.type === 'connector:state') {
             updateConnectorState(payload.state);
           } else if (payload.type === 'lookup:result') {
-            if (!activeLookupRef.current || activeLookupRef.current === payload.lookupId) {
+            if (activeLookupRef.current && activeLookupRef.current === payload.lookupId) {
               setResultsByPlatform((prev) => ({
                 ...prev,
                 [payload.result.platform]: payload.result,
@@ -147,21 +189,41 @@ export function App() {
         }
       };
 
-      socket.onclose = () => {
-        if (closedByEffect) return;
-        reconnectTimer = window.setTimeout(connectWs, reconnectDelay);
-        reconnectDelay = Math.min(reconnectDelay * 2, WS_RECONNECT_MAX_MS);
+      nextSocket.onerror = () => {
+        // `onclose` always follows; reconnecting there keeps a single retry path.
+      };
+
+      nextSocket.onclose = () => {
+        if (socket !== nextSocket) return;
+        scheduleReconnect();
       };
     };
 
-    connectWs();
+    connect();
+
+    // A phone that sleeps can leave a half-open socket behind. Reconnect as soon as the app is
+    // visible again or the network returns instead of waiting for a failed write.
+    const revive = () => {
+      if (closedByEffect) return;
+      if (document.visibilityState === 'hidden') return;
+      if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      reconnectDelay = WS_RECONNECT_MIN_MS;
+      connect();
+    };
+
+    document.addEventListener('visibilitychange', revive);
+    window.addEventListener('online', revive);
 
     return () => {
       closedByEffect = true;
+      document.removeEventListener('visibilitychange', revive);
+      window.removeEventListener('online', revive);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       socket?.close();
     };
-  }, [workspaceId, updateConnectorState]);
+  }, [workspaceId, engineEpoch, updateConnectorState]);
 
   const handleTogglePlatform = (platform: PlatformId) => {
     setSelectedPlatforms((prev) =>
@@ -188,7 +250,8 @@ export function App() {
     setDisconnectingAll(true);
     try {
       const { states: nextStates } = await disconnectAllConnectors(workspaceId);
-      setStates(nextStates);
+      updateConnectorState(nextStates.telegram);
+      updateConnectorState(nextStates.whatsapp);
       setResultsByPlatform({});
       setActivePhone(null);
       setQueriedPlatforms([]);

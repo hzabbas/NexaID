@@ -70,14 +70,15 @@ async function requestJson<T>(
 }
 
 export async function checkEngineHealth(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 4_000);
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4_000);
     const response = await fetch('/api/health', { signal: controller.signal, cache: 'no-store' });
-    window.clearTimeout(timer);
     return response.ok;
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 

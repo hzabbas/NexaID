@@ -33,8 +33,21 @@ export function WhatsAppModal({
   const [phone, setPhone] = useState('');
   const [country, setCountry] = useState(DEFAULT_COUNTRY);
 
-  const isAndroidApp = typeof navigator !== 'undefined' && navigator.userAgent.includes(ANDROID_APP_USER_AGENT);
+  const isAndroidApp =
+    typeof navigator !== 'undefined' && navigator.userAgent.includes(ANDROID_APP_USER_AGENT);
+
+  const attemptEnded = state.status === 'error' || state.status === 'disconnected';
+  /**
+   * Once WhatsApp has handed out a code it stays on screen until the attempt really ends.
+   * The socket briefly reconnects while WhatsApp finishes the link, and during that window the
+   * status is `connecting` — dropping back to the number form there is what made the flow look
+   * like it "jumped back to the first step".
+   */
+  const showCode = Boolean(state.pairingCode) && !attemptEnded;
+  const showQr = state.status === 'pending_qr' && Boolean(state.qrDataUrl) && !attemptEnded;
   const isWorking = state.status === 'connecting';
+  const linking = state.status === 'connecting' && Boolean(state.pairingCode);
+  const attemptActive = showCode || showQr || isWorking;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -46,8 +59,9 @@ export function WhatsAppModal({
     if (open && !dialog.open) {
       setError(null);
       setCopied(false);
+      setBusy(false);
       if (state.status === 'pending_qr') setMode('qr');
-      if (state.status === 'pending_pair_code') setMode('phone');
+      if (state.status === 'pending_pair_code' || state.pairingCode) setMode('phone');
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
@@ -56,7 +70,7 @@ export function WhatsAppModal({
     if (justOpened) {
       setBusy(false);
     }
-  }, [open, state.status]);
+  }, [open, state.status, state.pairingCode]);
 
   useEffect(() => {
     if (open && state.status === 'connected') {
@@ -116,9 +130,6 @@ export function WhatsAppModal({
     void requestCode();
   };
 
-  const showCode = state.status === 'pending_pair_code' && state.pairingCode;
-  const showQr = state.status === 'pending_qr' && state.qrDataUrl;
-
   return (
     <dialog
       ref={dialogRef}
@@ -144,34 +155,36 @@ export function WhatsAppModal({
           </button>
         </div>
 
-        <div className="tab-switch" role="tablist" aria-label="WhatsApp linking method">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'phone'}
-            className={`tab-btn ${mode === 'phone' ? 'active' : ''}`}
-            onClick={() => {
-              setMode('phone');
-              setError(null);
-            }}
-          >
-            <Smartphone size={15} aria-hidden="true" />
-            Phone number
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'qr'}
-            className={`tab-btn ${mode === 'qr' ? 'active' : ''}`}
-            onClick={() => {
-              setMode('qr');
-              setError(null);
-            }}
-          >
-            <QrCode size={15} aria-hidden="true" />
-            QR code
-          </button>
-        </div>
+        {!attemptActive && (
+          <div className="tab-switch" role="tablist" aria-label="WhatsApp linking method">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'phone'}
+              className={`tab-btn ${mode === 'phone' ? 'active' : ''}`}
+              onClick={() => {
+                setMode('phone');
+                setError(null);
+              }}
+            >
+              <Smartphone size={15} aria-hidden="true" />
+              Phone number
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'qr'}
+              className={`tab-btn ${mode === 'qr' ? 'active' : ''}`}
+              onClick={() => {
+                setMode('qr');
+                setError(null);
+              }}
+            >
+              <QrCode size={15} aria-hidden="true" />
+              QR code
+            </button>
+          </div>
+        )}
 
         {showCode && (
           <div className="pairing-panel">
@@ -187,6 +200,16 @@ export function WhatsAppModal({
               <span>{state.pairingCode}</span>
               {copied ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
             </button>
+            {linking ? (
+              <p className="field-hint" role="status" style={{ marginBlock: '0 0.6rem' }}>
+                <Loader2 size={14} className="spin" aria-hidden="true" /> Reconnecting to finish the
+                link — your code is still valid.
+              </p>
+            ) : (
+              <p className="field-hint" style={{ marginBlock: '0 0.6rem' }}>
+                Codes expire about a minute after they are issued, so enter it right away.
+              </p>
+            )}
             <ol className="pairing-steps">
               <li>Open WhatsApp on your phone.</li>
               <li>
@@ -227,6 +250,7 @@ export function WhatsAppModal({
                 className="control-select"
                 value={country}
                 onChange={(event) => setCountry(event.target.value)}
+                disabled={busy}
               >
                 {COUNTRIES.map((option) => (
                   <option key={option.code} value={option.code}>
@@ -259,8 +283,12 @@ export function WhatsAppModal({
             </div>
 
             <button type="submit" className="btn btn-primary" disabled={busy || isWorking}>
-              {busy ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <Smartphone size={16} aria-hidden="true" />}
-              {busy ? 'Requesting code...' : 'Get link code'}
+              {busy || isWorking ? (
+                <Loader2 size={16} className="spin" aria-hidden="true" />
+              ) : (
+                <Smartphone size={16} aria-hidden="true" />
+              )}
+              {busy || isWorking ? 'Requesting code...' : 'Get link code'}
             </button>
           </form>
         )}
@@ -272,15 +300,24 @@ export function WhatsAppModal({
                 ? state.message
                 : 'Generate a QR code and scan it with WhatsApp on your phone.'}
             </p>
-            <button type="button" className="btn btn-primary" onClick={handleGenerateQr} disabled={busy || isWorking}>
-              {busy ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <QrCode size={16} aria-hidden="true" />}
-              {busy ? 'Generating...' : 'Generate QR code'}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleGenerateQr}
+              disabled={busy || isWorking}
+            >
+              {busy || isWorking ? (
+                <Loader2 size={16} className="spin" aria-hidden="true" />
+              ) : (
+                <QrCode size={16} aria-hidden="true" />
+              )}
+              {busy || isWorking ? 'Generating...' : 'Generate QR code'}
             </button>
           </div>
         )}
 
         {isWorking && !showCode && !showQr && mode === 'phone' && (
-          <p className="field-hint" style={{ margin: 0 }}>
+          <p className="field-hint" role="status" style={{ margin: 0 }}>
             {state.message || 'Talking to WhatsApp...'}
           </p>
         )}

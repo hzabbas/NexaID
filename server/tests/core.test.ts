@@ -3,6 +3,7 @@ import test from 'node:test';
 import { normalizePhoneNumber } from '../src/phone/normalize.js';
 import { LookupRateLimiter } from '../src/security/rateLimit.js';
 import { createWorkspaceId, isValidWorkspaceId, maskPhone } from '../src/security/workspace.js';
+import { classifyDisconnect } from '../src/connectors/whatsapp.js';
 
 test('normalizePhoneNumber normalizes local and international formats', () => {
   const irLocal = normalizePhoneNumber('09123456789', 'IR');
@@ -92,4 +93,74 @@ test('ConnectorRegistry sweeps workspaces that have been idle', async () => {
   const removed = await registry.sweepIdleWorkspaces(Date.now() + 60 * 60 * 1000, 1);
   assert.equal(removed, 1);
   assert.equal(await registry.sweepIdleWorkspaces(Date.now(), 60 * 60 * 1000), 0);
+});
+
+test('ConnectorRegistry never drops a workspace that still holds a live session', async () => {
+  const { ConnectorRegistry } = await import('../src/connectors/registry.js');
+  const registry = new ConnectorRegistry();
+  const workspaceId = createWorkspaceId();
+  const session = registry.getOrCreateWorkspace(workspaceId);
+
+  session.whatsapp = {
+    platform: 'whatsapp',
+    getState: () => ({
+      platform: 'whatsapp',
+      status: 'connected',
+      updatedAt: new Date().toISOString(),
+      revision: 3,
+    }),
+    lookup: async () => ({}) as never,
+    disconnect: async () => undefined,
+    resume: async () => undefined,
+  } as unknown as NonNullable<typeof session.whatsapp>;
+
+  const removed = await registry.sweepIdleWorkspaces(Date.now() + 48 * 60 * 60 * 1000, 1);
+  assert.equal(removed, 0);
+});
+
+/**
+ * Regression: a successful WhatsApp link makes the server close the socket and ask the client
+ * to reconnect. Baileys reports that close as 428 (`connectionClosed`), not 515, so treating
+ * every non-515 close as a failed pairing wiped the credentials that had just been created and
+ * threw the UI back to the phone-number form.
+ */
+test('classifyDisconnect reconnects after a successful pairing instead of wiping', () => {
+  assert.equal(classifyDisconnect(428), 'reconnect');
+  assert.equal(classifyDisconnect(515), 'reconnect');
+  assert.equal(classifyDisconnect(408), 'reconnect');
+  assert.equal(classifyDisconnect(503), 'reconnect');
+  assert.equal(classifyDisconnect(undefined), 'reconnect');
+});
+
+test('classifyDisconnect wipes only genuinely unusable sessions', () => {
+  assert.equal(classifyDisconnect(401), 'logged_out');
+  assert.equal(classifyDisconnect(500), 'invalid_session');
+  assert.equal(classifyDisconnect(411), 'invalid_session');
+  assert.equal(classifyDisconnect(405), 'invalid_session');
+  assert.equal(classifyDisconnect(403), 'forbidden');
+});
+
+test('isNewerState keeps the freshest connector state regardless of arrival order', async () => {
+  const { isNewerState } = await import('../../web/src/lib/stateOrder.js');
+
+  const base = {
+    platform: 'whatsapp' as const,
+    status: 'connecting' as const,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    revision: 1,
+  };
+  const newer = {
+    ...base,
+    status: 'pending_pair_code' as const,
+    pairingCode: 'ABCD-1234',
+    updatedAt: '2026-01-01T00:00:01.000Z',
+    revision: 2,
+  };
+
+  assert.equal(isNewerState(newer, base), true);
+  // The stale REST snapshot must never replace the code that just arrived over the socket.
+  assert.equal(isNewerState(base, newer), false);
+  // Same millisecond: the higher revision wins.
+  assert.equal(isNewerState({ ...newer, revision: 3, updatedAt: base.updatedAt }, base), true);
+  assert.equal(isNewerState({ ...base, revision: 0, updatedAt: '' }, base), false);
 });
