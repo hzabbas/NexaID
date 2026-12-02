@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,6 +15,17 @@ const webDistDest = path.join(androidAssetsDir, 'web-dist');
 
 const cryptoBanner =
   'if (typeof globalThis.crypto === "undefined") { globalThis.crypto = require("crypto").webcrypto; }';
+
+// nodejs-mobile 18.20.4 for Android is built without ICU, so its TextDecoder throws
+// `"fatal" option is not supported on Node.js compiled without ICU` for { fatal: true } (and
+// rejects encodings other than utf-8/utf-16le). Baileys pulls in whatsapp-rust-bridge, whose
+// wasm-bindgen glue runs `new TextDecoder("utf-8", { ignoreBOM: true, fatal: true })` at module
+// load, which broke WhatsApp pairing on device. The shim swaps in a pure-JS WHATWG decoder only
+// when the engine lacks ICU; it runs first in every chunk (idempotent, no-op on full-ICU Node).
+const noIcuShimPath = path.resolve(rootDir, 'scripts/no-icu-text-decoder.cjs');
+const noIcuSimulatePath = path.resolve(rootDir, 'scripts/no-icu-simulate.cjs');
+const noIcuShim = fs.readFileSync(noIcuShimPath, 'utf8');
+const androidBanner = `${noIcuShim}\n${cryptoBanner}`;
 
 // Diagnostics only: NEXAID_DIAG_SOURCEMAP=1 emits external sourcemaps (no sourceMappingURL comment,
 // so the bundled JS bytes are identical to release) and moves them OUT of the APK assets dir into
@@ -97,7 +108,7 @@ await esbuild.build({
   target: 'node18',
   format: 'cjs',
   minify: true,
-  banner: { js: cryptoBanner },
+  banner: { js: androidBanner },
   outfile: path.join(androidAssetsDir, 'main-impl.cjs'),
   external: ['sharp'],
   alias: sharedAlias,
@@ -114,7 +125,7 @@ await esbuild.build({
   target: 'node18',
   format: 'cjs',
   minify: true,
-  banner: { js: cryptoBanner },
+  banner: { js: androidBanner },
   outfile: path.join(androidAssetsDir, 'connector-telegram.cjs'),
   external: ['sharp'],
   alias: sharedAlias,
@@ -131,7 +142,7 @@ await esbuild.build({
   target: 'node18',
   format: 'cjs',
   minify: true,
-  banner: { js: cryptoBanner },
+  banner: { js: androidBanner },
   outfile: path.join(androidAssetsDir, 'connector-whatsapp.cjs'),
   external: ['sharp'],
   alias: sharedAlias,
@@ -193,6 +204,35 @@ if (propertyEscapes.length) {
   process.exit(1);
 }
 console.log('[NexaID] No Unicode property escapes in Android .cjs chunks.');
+
+// Guard: load the connector chunks in a child Node that mimics the ICU-less Android engine
+// (TextDecoder rejects `fatal`, no Intl, no process.versions.icu). Requiring a chunk runs its
+// module-level code, which is exactly where the WhatsApp pairing failure came from. Also checks
+// that the shim is active and decodes the way wasm-bindgen expects.
+const noIcuCheck = `
+const assert = require('assert');
+for (const chunk of ['connector-whatsapp.cjs', 'connector-telegram.cjs']) {
+  require(require('path').join(process.argv[1], chunk));
+}
+assert.ok(globalThis.__nexaidNoIcuShim && globalThis.__nexaidNoIcuShim.installed, 'no-ICU TextDecoder shim not installed');
+const d = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
+assert.strictEqual(d.decode(Buffer.from('WhatsApp ✓ سلام')), 'WhatsApp ✓ سلام');
+assert.throws(() => d.decode(new Uint8Array([0xff])), TypeError);
+assert.strictEqual(typeof Intl, 'undefined');
+console.log('[NexaID] Connector chunks load under simulated no-ICU Node ' + process.version + '.');
+`;
+try {
+  // Arguments are passed directly instead of through a shell: a quoted `$VAR` is not expanded by
+  // cmd.exe on Windows, which made this guard fail there with "NEXAID_NO_ICU_CHECK is not defined".
+  execFileSync(
+    process.execPath,
+    ['-r', noIcuSimulatePath, '-e', noIcuCheck, androidAssetsDir],
+    { stdio: 'inherit', timeout: 60_000 }
+  );
+} catch (err) {
+  console.error('[NexaID] Android chunks fail to load without ICU (see output above).');
+  process.exit(1);
+}
 
 if (diagSourcemap) {
   fs.rmSync(diagSourcemapDir, { recursive: true, force: true });

@@ -179,6 +179,13 @@ jobs:
             showing "reconnecting" until it is force-closed.
           - Rotating the phone or changing system font size / dark mode no longer reloads the UI
             and loses the dialog you were in.
+          - A pure-JS TextDecoder is installed on the ICU-less embedded engine, so the WhatsApp
+            chunk loads and pairing works on device.
+
+          ### Updating
+          - This build is signed with the project's stable release key, so later updates install over it.
+          - Builds up to v1.0.10 were signed with a one-off key: if Android refuses the update
+            ("App not installed"), uninstall the old NexaID once, then install this APK.
 
           Enjoy NexaID!
           NOTES
@@ -189,5 +196,6 @@ jobs:
           else
             gh release create "$TAG_NAME" --target "$GITHUB_SHA" "$ARM64_OUT" "$ARM32_OUT" \
               --title "NexaID ${TAG_NAME}" \
-              --notes-file /tmp/release-notes.md
+              --notes-file /tmp/release-notes.md \
+              --latest
           fi
