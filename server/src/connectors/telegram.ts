@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import bigInt from 'big-integer';
 import QRCode from 'qrcode';
 import { Api, TelegramClient } from 'telegram';
@@ -24,10 +26,16 @@ type StateListener = (state: ConnectorState) => void;
 /**
  * Manages a single workspace's live Telegram MTProto client session.
  * Supports both Phone+OTP (+ optional 2FA) and QR Code login flows.
+ *
+ * The MTProto authorization key is written to disk after a successful login and reused on the
+ * next start. Without that, every restart of the embedded engine (Android reclaims the process,
+ * a crash, a watchdog restart) silently logged the user out of Telegram.
  */
 export class TelegramConnector implements ProviderConnector {
   readonly platform = 'telegram' as const;
 
+  private readonly workspaceId: string;
+  private readonly sessionFile: string;
   private client: TelegramClient | null = null;
   private apiId: number | undefined;
   private apiHash: string | undefined;
@@ -40,6 +48,7 @@ export class TelegramConnector implements ProviderConnector {
    * attempt (a second QR request, a disconnect) can never overwrite the current state.
    */
   private authAttempt = 0;
+  private restoreStarted = false;
   private revision = 0;
   private state: ConnectorState = {
     platform: 'telegram',
@@ -50,12 +59,84 @@ export class TelegramConnector implements ProviderConnector {
 
   private readonly onStateChange: StateListener;
 
-  constructor(onStateChange: StateListener) {
+  constructor(workspaceId: string, onStateChange: StateListener) {
+    this.workspaceId = workspaceId;
+    this.sessionFile = path.join(config.sessionStorageDir, this.workspaceId, 'telegram', 'session.json');
     this.onStateChange = onStateChange;
   }
 
   getState(): ConnectorState {
     return { ...this.state };
+  }
+
+  /**
+   * Restores the saved MTProto session so a restart of the embedded engine does not log the
+   * user out. Fails silently when there is nothing to restore, and drops the file when Telegram
+   * no longer accepts it.
+   */
+  async resume(): Promise<void> {
+    if (this.restoreStarted || this.client || this.state.status === 'connected') return;
+    this.restoreStarted = true;
+
+    let saved: { session?: string; apiId?: number; apiHash?: string } = {};
+    try {
+      saved = JSON.parse(await fs.readFile(this.sessionFile, 'utf8'));
+    } catch {
+      return;
+    }
+
+    const session = typeof saved.session === 'string' ? saved.session.trim() : '';
+    // The credentials the session was created with must come back with it: the Android build
+    // has no .env, so the user typed them into the dialog and they are not known otherwise.
+    const apiId = saved.apiId ?? config.telegramApiId;
+    const apiHash = saved.apiHash ?? config.telegramApiHash;
+    if (!session || !apiId || !apiHash) return;
+
+    this.setState({ status: 'connecting', message: 'Restoring your Telegram session...' });
+
+    const client = new TelegramClient(new StringSession(session), apiId, apiHash, {
+      connectionRetries: 3,
+    });
+    this.client = client;
+    this.apiId = apiId;
+    this.apiHash = apiHash;
+
+    try {
+      await client.connect();
+      await client.getMe();
+      await this.finalizeConnectedUser();
+    } catch {
+      await this.resetClient();
+      await this.wipeSession();
+      this.setState({
+        status: 'disconnected',
+        message: 'The saved Telegram session expired. Sign in again.',
+      });
+    }
+  }
+
+  private async saveSession(): Promise<void> {
+    if (!this.client || !this.apiId || !this.apiHash) return;
+    try {
+      const session = this.client.session.save() as unknown as string;
+      if (!session) return;
+      await fs.mkdir(path.dirname(this.sessionFile), { recursive: true });
+      await fs.writeFile(
+        this.sessionFile,
+        JSON.stringify({ session, apiId: this.apiId, apiHash: this.apiHash }),
+        'utf8'
+      );
+    } catch {
+      // A failed write only costs one extra sign-in later
+    }
+  }
+
+  private async wipeSession(): Promise<void> {
+    try {
+      await fs.rm(this.sessionFile, { force: true });
+    } catch {
+      // Nothing to remove
+    }
   }
 
   private setState(partial: Omit<ConnectorState, 'platform' | 'updatedAt' | 'revision'>): void {
@@ -328,6 +409,9 @@ export class TelegramConnector implements ProviderConnector {
       message: 'Connected to Telegram.',
     });
 
+    // Persist the authorization key so an engine restart keeps the user signed in.
+    await this.saveSession();
+
     return this.getState();
   }
 
@@ -464,6 +548,8 @@ export class TelegramConnector implements ProviderConnector {
       }
     }
     await this.resetClient();
+    await this.wipeSession();
+    this.restoreStarted = true;
     this.setState({
       status: 'disconnected',
       message: 'Telegram session disconnected and wiped.',

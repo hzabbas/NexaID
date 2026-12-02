@@ -22,7 +22,8 @@ android {
         targetSdk = 35
         // Must stay above every previously published build (v1.0.11 used code 6) so Android
         // treats this as an update.
-        versionCode = 7
+        // v1.0.0 shipped as code 7; this plain re-issue of the same version must install over it.
+        versionCode = 8
         versionName = "1.0.0"
 
         externalNativeBuild {

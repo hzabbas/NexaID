@@ -76,7 +76,7 @@ export class ConnectorRegistry {
     this.workspaces.set(workspaceId, session);
     // Deferred so the first paint is never blocked by loading the connector chunks, and
     // skipped entirely when this workspace has no saved session to restore.
-    scheduleRestore(() => this.restoreWhatsAppSession(session));
+    scheduleRestore(() => this.restoreSessions(session));
     return session;
   }
 
@@ -85,7 +85,7 @@ export class ConnectorRegistry {
     if (!session.telegram) {
       try {
         const { TelegramConnector: TelegramConnectorClass } = await import('./telegram.js');
-        session.telegram = new TelegramConnectorClass((state) =>
+        session.telegram = new TelegramConnectorClass(workspaceId, (state) =>
           this.emitToWorkspace(session, { type: 'connector:state', state })
         );
       } catch (err) {
@@ -93,6 +93,7 @@ export class ConnectorRegistry {
           `Telegram engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`
         );
       }
+      void session.telegram.resume().catch(() => undefined);
     }
     return session.telegram;
   }
@@ -175,6 +176,33 @@ export class ConnectorRegistry {
     const results = await Promise.all(tasks);
     this.emitToWorkspace(session, { type: 'lookup:complete', lookupId });
     return results;
+  }
+
+  /** Restores any messenger session this workspace had saved before the engine (re)started. */
+  private async restoreSessions(session: WorkspaceSession): Promise<void> {
+    await this.restoreTelegramSession(session);
+    await this.restoreWhatsAppSession(session);
+  }
+
+  private async restoreTelegramSession(session: WorkspaceSession): Promise<void> {
+    if (session.telegram) {
+      void session.telegram.resume().catch(() => undefined);
+      return;
+    }
+
+    try {
+      await fs.access(
+        path.join(config.sessionStorageDir, session.workspaceId, 'telegram', 'session.json')
+      );
+    } catch {
+      return;
+    }
+
+    try {
+      await this.getTelegram(session.workspaceId);
+    } catch {
+      // A failed restore must never break workspace bootstrap
+    }
   }
 
   /**

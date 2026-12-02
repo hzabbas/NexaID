@@ -202,6 +202,13 @@ export async function disconnectWhatsApp(
   return requestJson('/api/connectors/whatsapp/disconnect', { method: 'POST' }, workspaceId);
 }
 
+/** Aborts an in-flight pairing without signing out of an account that is already linked. */
+export async function cancelWhatsAppPairing(
+  workspaceId: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson('/api/connectors/whatsapp/cancel', { method: 'POST' }, workspaceId);
+}
+
 export async function runPhoneLookup(
   workspaceId: string,
   payload: {

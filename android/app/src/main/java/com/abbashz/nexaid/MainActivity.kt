@@ -77,6 +77,10 @@ class MainActivity : AppCompatActivity() {
     /** Only one watchdog thread may ever run for this activity. */
     private val watchdogStarted = AtomicBoolean(false)
 
+    /** The engine is only probed while the UI is actually visible. */
+    @Volatile
+    private var activityResumed = false
+
     private val nodeConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             serviceBound = true
@@ -442,14 +446,19 @@ class MainActivity : AppCompatActivity() {
      *
      * Android can reclaim the `:node` process while the app is in the background, and a crash
      * inside libnode ends it too. Without this the UI keeps showing "reconnecting" forever and
-     * only a force-close recovers it. When the engine stays unreachable the process is restarted
-     * and the page is reloaded, which also rebuilds the workspace state from scratch.
+     * only a force-close recovers it.
+     *
+     * A slow health probe is *not* a dead engine: Android freezes cached processes (the probe
+     * then times out) and a busy Node event loop answers late. Restarting in those cases throws
+     * away every live session, so a restart only happens when the process is actually gone, and
+     * only while the app is in the foreground.
      */
     private fun startEngineWatchdog() {
         if (!watchdogStarted.compareAndSet(false, true)) return
 
         Thread({
-            var downSince = 0L
+            var deadProbes = 0
+            var unhealthySince = 0L
             while (!destroyed) {
                 try {
                     Thread.sleep(WATCHDOG_INTERVAL_MS)
@@ -458,17 +467,33 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (destroyed) break
 
-                if (probeHealth()) {
-                    downSince = 0L
+                if (!activityResumed) {
+                    // Backgrounded: the OS is free to freeze the process, so a failed probe here
+                    // says nothing about the engine's health.
+                    deadProbes = 0
+                    unhealthySince = 0L
                     continue
                 }
-                if (downSince == 0L) {
-                    downSince = SystemClock.elapsedRealtime()
-                    continue
-                }
-                if (SystemClock.elapsedRealtime() - downSince < WATCHDOG_GRACE_MS) continue
 
-                downSince = 0L
+                if (probeHealth()) {
+                    deadProbes = 0
+                    unhealthySince = 0L
+                    continue
+                }
+
+                val processAlive = isNodeProcessAlive()
+                if (processAlive) {
+                    deadProbes = 0
+                    val now = SystemClock.elapsedRealtime()
+                    if (unhealthySince == 0L) unhealthySince = now
+                    if (now - unhealthySince < WATCHDOG_HUNG_MS) continue
+                } else {
+                    deadProbes += 1
+                    if (deadProbes < WATCHDOG_DEAD_PROBES) continue
+                }
+
+                deadProbes = 0
+                unhealthySince = 0L
                 runOnUiThread {
                     if (!destroyed) {
                         showBooting(getString(R.string.booting_runtime))
@@ -504,6 +529,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }, "nexaid-engine-watchdog").start()
+    }
+
+    /** True while the `:node` process exists, even if it is too busy to answer HTTP. */
+    private fun isNodeProcessAlive(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return serviceBound
+        return try {
+            val name = "$packageName:node"
+            am.runningAppProcesses?.any { it.processName == name } == true
+        } catch (_: Exception) {
+            serviceBound
+        }
     }
 
     /**
@@ -604,8 +641,19 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, R.string.boot_log_copied, Toast.LENGTH_SHORT).show()
     }
 
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         destroyed = true
+        activityResumed = false
         bootGeneration.incrementAndGet()
         unbindNodeService()
         webView?.destroy()
@@ -622,7 +670,10 @@ class MainActivity : AppCompatActivity() {
         /** How often the watchdog probes a running app. */
         private const val WATCHDOG_INTERVAL_MS = 15_000L
 
-        /** How long the engine may stay unreachable before it is restarted. */
-        private const val WATCHDOG_GRACE_MS = 20_000L
+        /** Consecutive failed probes before a missing `:node` process is restarted. */
+        private const val WATCHDOG_DEAD_PROBES = 2
+
+        /** How long a still-existing process may stay unresponsive before it is restarted. */
+        private const val WATCHDOG_HUNG_MS = 180_000L
     }
 }

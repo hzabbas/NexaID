@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Copy, Loader2, QrCode, RefreshCw, Smartphone, X } from 'lucide-react';
-import { startWhatsAppPairingCode, startWhatsAppQr } from '../lib/api';
+import { startWhatsAppPairingCode, startWhatsAppQr, cancelWhatsAppPairing } from '../lib/api';
 import { COUNTRIES, DEFAULT_COUNTRY } from '../lib/countries';
 import type { ConnectorState } from '../types';
 
@@ -130,6 +130,20 @@ export function WhatsAppModal({
     void requestCode();
   };
 
+  /** Aborts an attempt that is still connecting, so the dialog never traps the user. */
+  const handleCancel = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { state: next } = await cancelWhatsAppPairing(workspaceId);
+      onStateUpdate(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to cancel the WhatsApp attempt.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -202,8 +216,8 @@ export function WhatsAppModal({
             </button>
             {linking ? (
               <p className="pairing-reconnect" role="status">
-                <Loader2 size={14} className="spin" aria-hidden="true" /> Reconnecting to finish the
-                link — your code is still valid.
+                <Loader2 size={14} className="spin" aria-hidden="true" />
+                {state.message || 'Reconnecting to WhatsApp...'}
               </p>
             ) : (
               <p className="field-hint" style={{ marginBlock: '0 0.6rem' }}>
@@ -332,6 +346,11 @@ export function WhatsAppModal({
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Close
           </button>
+          {isWorking && !showCode && !showQr && (
+            <button type="button" className="btn btn-secondary" onClick={handleCancel} disabled={busy}>
+              {busy ? 'Cancelling...' : 'Cancel'}
+            </button>
+          )}
           {(showCode || showQr || state.status === 'error') && (
             <button
               type="button"

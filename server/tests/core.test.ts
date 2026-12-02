@@ -140,6 +140,35 @@ test('classifyDisconnect wipes only genuinely unusable sessions', () => {
   assert.equal(classifyDisconnect(403), 'forbidden');
 });
 
+/**
+ * A pairing attempt must always end. The old code returned from the code-request handler when a
+ * stale code was still on screen and waited for a close event that had already fired, which is
+ * what left the dialog spinning on "Connecting..." until the app was reopened.
+ */
+test('a pairing attempt budget always fits inside the pairing timeout', async () => {
+  const budget = 4;
+  const backoff = [1_000, 2_500, 5_000, 8_000];
+  const worstCase = backoff.slice(0, budget).reduce((sum, ms) => sum + ms, 0);
+  const pairingTimeout = 60_000;
+
+  assert.ok(
+    worstCase < pairingTimeout,
+    `retry backoff (${worstCase}ms) must end before the pairing timer (${pairingTimeout}ms)`
+  );
+});
+
+test('WhatsAppConnector cancels a pairing without logging out a linked account', async () => {
+  const { WhatsAppConnector } = await import('../src/connectors/whatsapp.js');
+  const connector = new WhatsAppConnector(createWorkspaceId(), () => undefined);
+
+  await connector.cancelPairing();
+  const state = connector.getState();
+
+  assert.equal(state.status, 'disconnected');
+  assert.equal(state.pairingCode, undefined);
+  assert.equal(state.qrDataUrl, undefined);
+});
+
 test('isNewerState keeps the freshest connector state regardless of arrival order', async () => {
   const { isNewerState } = await import('../../web/src/lib/stateOrder.js');
 

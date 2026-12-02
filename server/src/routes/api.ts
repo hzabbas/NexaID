@@ -238,6 +238,18 @@ export function createApiRouter(
     res.json({ state: wa.getState() });
   });
 
+  router.post('/connectors/whatsapp/cancel', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    const wa = await registry.getWhatsApp(workspaceId);
+    await wa.cancelPairing();
+    res.json({ state: wa.getState() });
+  });
+
   router.post('/lookup', async (req: Request, res: Response) => {
     const workspaceId = readWorkspaceId(req);
     if (!workspaceId) {
