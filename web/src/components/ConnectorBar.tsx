@@ -79,9 +79,7 @@ export function ConnectorBar({
             ) : (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenTelegram}>
                 <PlugZap size={16} aria-hidden="true" />
-                {tg.status === 'pending_code' ||
-                tg.status === 'pending_password' ||
-                tg.status === 'pending_qr'
+                {tg.status !== 'disconnected' && tg.status !== 'error'
                   ? 'Resume Login'
                   : 'Connect Telegram'}
               </button>
@@ -123,7 +121,7 @@ export function ConnectorBar({
             ) : (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenWhatsApp}>
                 <PlugZap size={16} aria-hidden="true" />
-                {wa.status === 'pending_qr' || wa.status === 'pending_pair_code'
+                {wa.status !== 'disconnected' && wa.status !== 'error'
                   ? 'Resume Linking'
                   : 'Connect WhatsApp'}
               </button>

@@ -165,26 +165,25 @@ jobs:
           2. Allow installing apps from this source when Android asks.
           3. Open NexaID and link Telegram and/or WhatsApp.
 
-          ## Updating from v1.0.10
-- This v1.0.0 release fixes all boot reliability issues, WhatsApp session persistence across app restarts,
-  improved error messaging, and code cleanup. Uninstall the existing app before installing.
+          ### What is fixed in this build
+          - **WhatsApp linking no longer falls back to the phone-number form.** After the code was
+            accepted, WhatsApp closes the socket to finish the device link; that close was treated
+            as a failure, which wiped the freshly created session and sent the screen back to step
+            one. The session is now kept and the app reconnects to complete the link.
+          - The link code stays on screen while the socket reconnects, instead of disappearing.
+          - A slow HTTP response can no longer overwrite a newer live state and roll the UI back.
+          - A saved WhatsApp session is restored on launch even if the WhatsApp dialog is never
+            opened, and linked accounts are no longer disconnected after two hours in the
+            background.
+          - The app recovers by itself when Android restarts the embedded engine, instead of
+            showing "reconnecting" until it is force-closed.
+          - Rotating the phone or changing system font size / dark mode no longer reloads the UI
+            and loses the dialog you were in.
 
-### What changed
-- Complete rewrite of the Android boot loop to retry engine start up to 3 times with diagnostics.
-- WhatsApp sessions are now persisted across app restarts (no need to re-pair every time).
-- WhatsApp pairing supports both QR code scanning and 8-digit link code input (phone number required).
-- More accurate failure messages and a "Copy log" button when the engine fails to start.
-- Removed unused session secret logic and cleaned up the build pipeline.
-- Android WebView shows a proper loading indicator instead of a frozen splash screen.
-
-Enjoy NexaID!
-NOTES
+          Enjoy NexaID!
+          NOTES
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            # Delete the old v1.0.10 release if we're replacing it
-            if [ "$TAG_NAME" = "v1.0.10" ]; then
-              gh release delete "$TAG_NAME" --yes --cleanup-tag || true
-            fi
             gh release edit "$TAG_NAME" --title "NexaID ${TAG_NAME}" --notes-file /tmp/release-notes.md
             gh release upload "$TAG_NAME" "$ARM64_OUT" "$ARM32_OUT" --clobber
           else

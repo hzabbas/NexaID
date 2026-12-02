@@ -201,7 +201,7 @@ export function WhatsAppModal({
               {copied ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
             </button>
             {linking ? (
-              <p className="field-hint" role="status" style={{ marginBlock: '0 0.6rem' }}>
+              <p className="pairing-reconnect" role="status">
                 <Loader2 size={14} className="spin" aria-hidden="true" /> Reconnecting to finish the
                 link — your code is still valid.
               </p>

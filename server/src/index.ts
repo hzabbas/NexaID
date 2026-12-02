@@ -72,9 +72,14 @@ if (config.nodeEnv === 'production' && webDistPath) {
 // Always answer JSON so the WebView client can surface a readable error.
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   const message = err instanceof Error ? err.message : 'Unexpected server error.';
+  // Body-parser errors (malformed JSON, payload too large) already carry a 4xx status; they are
+  // client mistakes, not engine failures.
+  const reported = (err as { status?: unknown; statusCode?: unknown } | null)?.status
+    ?? (err as { statusCode?: unknown } | null)?.statusCode;
+  const status = typeof reported === 'number' && reported >= 400 && reported < 600 ? reported : 500;
   console.error('[NexaID] Request failed:', message);
   if (res.headersSent) return;
-  res.status(500).json({ error: message });
+  res.status(status).json({ error: message });
 });
 
 wss.on('connection', (ws, req) => {

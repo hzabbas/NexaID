@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -45,6 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MainActivity : AppCompatActivity() {
 
     private var webView: WebView? = null
+    private lateinit var webContainer: ViewGroup
     private lateinit var splashContainer: LinearLayout
     private lateinit var statusText: TextView
     private lateinit var splashProgress: ProgressBar
@@ -70,6 +72,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Bumped on every boot attempt so a stale health-poll thread stops touching the UI. */
     private val bootGeneration = AtomicInteger(0)
+
+    /** Only one watchdog thread may ever run for this activity. */
+    private val watchdogStarted = AtomicBoolean(false)
 
     private val nodeConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -117,7 +122,28 @@ class MainActivity : AppCompatActivity() {
 
         val wv = findViewById<WebView>(R.id.nexaid_webview)
         webView = wv
+        webContainer = wv.parent as ViewGroup
+        configureWebView(wv)
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val currentWebView = webView
+                if (currentWebView != null && currentWebView.canGoBack()) {
+                    currentWebView.goBack()
+                } else {
+                    finish()
+                }
+            }
+        })
+
+        Thread({ recordNodeExitInfo() }, "nexaid-exit-info").start()
+        NodeRuntime.clearStatus(this)
+        bindNodeService()
+        waitForEmbeddedServer()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(wv: WebView) {
         wv.setBackgroundColor(Color.parseColor("#050A14"))
         wv.settings.apply {
             javaScriptEnabled = true
@@ -176,26 +202,34 @@ class MainActivity : AppCompatActivity() {
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
-                if (!destroyed) showBootFailure(getString(R.string.boot_failed))
+                // A WebView whose renderer died can never be reused: drop it, build a fresh one
+                // and let the normal boot path load the UI again.
+                if (destroyed) return true
+                replaceWebView(view)
+                showBooting(getString(R.string.booting_runtime))
+                waitForEmbeddedServer()
                 return true
             }
         }
+    }
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                val currentWebView = webView
-                if (currentWebView != null && currentWebView.canGoBack()) {
-                    currentWebView.goBack()
-                } else {
-                    finish()
-                }
-            }
-        })
-
-        Thread({ recordNodeExitInfo() }, "nexaid-exit-info").start()
-        NodeRuntime.clearStatus(this)
-        bindNodeService()
-        waitForEmbeddedServer()
+    /**
+     * Swaps the dead WebView for a new one in the same slot of the layout. Called on the UI
+     * thread, only after the renderer process is gone.
+     */
+    private fun replaceWebView(dead: WebView?) {
+        if (destroyed) return
+        val container = webContainer
+        val slot = if (dead != null) container.indexOfChild(dead) else -1
+        if (dead != null) {
+            container.removeView(dead)
+            dead.destroy()
+        }
+        val fresh = WebView(this)
+        configureWebView(fresh)
+        if (slot >= 0) container.addView(fresh, slot) else container.addView(fresh, 0)
+        webView = fresh
+        pageLoaded = false
     }
 
     private fun bindNodeService() {
@@ -394,11 +428,81 @@ class MainActivity : AppCompatActivity() {
                 if (!current()) return@runOnUiThread
                 if (ready) {
                     webView?.loadUrl("http://127.0.0.1:4000")
+                    startEngineWatchdog()
                 } else {
                     showBootFailure(failure ?: getString(R.string.boot_failed))
                 }
             }
         }, "nexaid-health-poll").start()
+    }
+
+    /**
+     * Keeps the embedded engine alive for as long as the app is on screen.
+     *
+     * Android can reclaim the `:node` process while the app is in the background, and a crash
+     * inside libnode ends it too. Without this the UI keeps showing "reconnecting" forever and
+     * only a force-close recovers it. When the engine stays unreachable the process is restarted
+     * and the page is reloaded, which also rebuilds the workspace state from scratch.
+     */
+    private fun startEngineWatchdog() {
+        if (!watchdogStarted.compareAndSet(false, true)) return
+
+        Thread({
+            var downSince = 0L
+            while (!destroyed) {
+                try {
+                    Thread.sleep(WATCHDOG_INTERVAL_MS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (destroyed) break
+
+                if (probeHealth()) {
+                    downSince = 0L
+                    continue
+                }
+                if (downSince == 0L) {
+                    downSince = SystemClock.elapsedRealtime()
+                    continue
+                }
+                if (SystemClock.elapsedRealtime() - downSince < WATCHDOG_GRACE_MS) continue
+
+                downSince = 0L
+                runOnUiThread {
+                    if (!destroyed) {
+                        showBooting(getString(R.string.booting_runtime))
+                        webView?.loadUrl("about:blank")
+                    }
+                }
+                restartEngineBlocking()
+
+                var waited = 0L
+                var recovered = false
+                while (!destroyed && waited < BOOT_TIMEOUT_MS) {
+                    if (probeHealth()) {
+                        recovered = true
+                        break
+                    }
+                    try {
+                        Thread.sleep(500)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    waited += 500
+                }
+
+                if (recovered) {
+                    runOnUiThread {
+                        if (!destroyed) {
+                            pageLoaded = false
+                            webView?.loadUrl("http://127.0.0.1:4000")
+                        }
+                    }
+                } else if (!destroyed) {
+                    runOnUiThread { if (!destroyed) showBootFailure(getString(R.string.boot_failed)) }
+                }
+            }
+        }, "nexaid-engine-watchdog").start()
     }
 
     /**
@@ -513,5 +617,11 @@ class MainActivity : AppCompatActivity() {
         private const val BOOT_TIMEOUT_MS = 90_000L
         private const val MAX_AUTO_RESTARTS = 2
         private const val NODE_EXIT_LOG_FILE = "node-exit.log"
+
+        /** How often the watchdog probes a running app. */
+        private const val WATCHDOG_INTERVAL_MS = 15_000L
+
+        /** How long the engine may stay unreachable before it is restarted. */
+        private const val WATCHDOG_GRACE_MS = 20_000L
     }
 }

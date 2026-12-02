@@ -35,6 +35,11 @@ export class TelegramConnector implements ProviderConnector {
   private pendingPhoneCodeHash: string | undefined;
   private pendingPasswordResolver: ((password: string) => void) | null = null;
   private pendingPasswordRejecter: ((err: Error) => void) | null = null;
+  /**
+   * Bumped on every reset. Async login flows capture it so a callback from an abandoned
+   * attempt (a second QR request, a disconnect) can never overwrite the current state.
+   */
+  private authAttempt = 0;
   private revision = 0;
   private state: ConnectorState = {
     platform: 'telegram',
@@ -78,6 +83,7 @@ export class TelegramConnector implements ProviderConnector {
   }
 
   private async resetClient(): Promise<void> {
+    this.authAttempt += 1;
     if (this.pendingPasswordRejecter) {
       this.pendingPasswordRejecter(new Error('Telegram authentication reset.'));
       this.pendingPasswordResolver = null;
@@ -219,6 +225,7 @@ export class TelegramConnector implements ProviderConnector {
   async startQrAuth(options: TelegramStartQrOptions = {}): Promise<ConnectorState> {
     const creds = this.resolveCredentials(options.apiId, options.apiHash);
     await this.resetClient();
+    const attempt = this.authAttempt;
 
     this.apiId = creds.apiId;
     this.apiHash = creds.apiHash;
@@ -242,11 +249,13 @@ export class TelegramConnector implements ProviderConnector {
           { apiId: creds.apiId, apiHash: creds.apiHash },
           {
             qrCode: async (qr) => {
+              if (attempt !== this.authAttempt) return;
               const loginUrl = `tg://login?token=${qr.token.toString('base64url')}`;
               const qrDataUrl = await QRCode.toDataURL(loginUrl, {
                 width: 260,
                 margin: 2,
               });
+              if (attempt !== this.authAttempt) return;
               this.setState({
                 status: 'pending_qr',
                 qrDataUrl,
@@ -254,6 +263,9 @@ export class TelegramConnector implements ProviderConnector {
               });
             },
             password: async (hint) => {
+              if (attempt !== this.authAttempt) {
+                throw new Error('Telegram authentication reset.');
+              }
               this.setState({
                 status: 'pending_password',
                 message: hint
@@ -266,6 +278,7 @@ export class TelegramConnector implements ProviderConnector {
               });
             },
             onError: async (err) => {
+              if (attempt !== this.authAttempt) return true;
               const msg = err.message || 'Telegram QR login error.';
               this.setState({ status: 'error', message: msg });
               return true;
@@ -273,9 +286,12 @@ export class TelegramConnector implements ProviderConnector {
           }
         )
         .then(async () => {
+          if (attempt !== this.authAttempt) return;
           await this.finalizeConnectedUser();
         })
         .catch((err) => {
+          // A cancelled or replaced attempt must not touch the state of the current one.
+          if (attempt !== this.authAttempt) return;
           const msg = err instanceof Error ? err.message : 'Telegram QR login cancelled.';
           if (this.state.status !== 'disconnected') {
             this.setState({ status: 'error', message: msg });

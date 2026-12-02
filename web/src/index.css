@@ -661,6 +661,11 @@ dialog.nexa-dialog {
   background: #09101e;
   color: var(--text-primary);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.82);
+  /* Phones with the soft keyboard open have very little vertical room: never let the dialog
+     grow past the viewport, otherwise the code and the action buttons become unreachable. */
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow: hidden;
 }
 
 dialog.nexa-dialog:modal {
@@ -679,6 +684,21 @@ dialog.nexa-dialog::backdrop {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Shown while WhatsApp finishes a link and the socket is being reopened. */
+.pairing-reconnect {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.6rem;
+  color: var(--accent-cyan);
+  font-size: 0.82rem;
 }
 
 .dialog-header {
