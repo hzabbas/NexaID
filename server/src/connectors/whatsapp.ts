@@ -10,6 +10,7 @@ import makeWASocket, {
   type Contact,
   type WASocket,
 } from '@whiskeysockets/baileys';
+import { setCurrentWaVersion } from './waVersion.js';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import { config } from '../config.js';
@@ -108,6 +109,7 @@ export type DisconnectAction =
   | 'logged_out'
   | 'invalid_session'
   | 'forbidden'
+  | 'blocked'
   | 'reconnect';
 
 /**
@@ -123,17 +125,19 @@ export type DisconnectAction =
  * from the WebSocket `close` event, and not as `restartRequired` (515). Treating every non-515
  * close during pairing as a failure wiped the credentials that had just been created and threw
  * the UI back to the phone-number form.
+ *
+ * 405 is WhatsApp's own `<failure reason="405">` stanza. It is not a session problem at all: the
+ * server refused the connection outright, which in practice means the client version is too old
+ * or the connecting IP is blocked (WhatsApp rejects most hosting/datacenter ranges). Wiping the
+ * credentials and asking the user to try again just loops, so it gets its own action.
  */
 export function classifyDisconnect(statusCode: number | undefined): DisconnectAction {
   if (statusCode === DisconnectReason.loggedOut) return 'logged_out';
-  if (
-    statusCode === DisconnectReason.badSession ||
-    statusCode === DisconnectReason.multideviceMismatch ||
-    statusCode === 405
-  ) {
+  if (statusCode === DisconnectReason.badSession || statusCode === DisconnectReason.multideviceMismatch) {
     return 'invalid_session';
   }
   if (statusCode === DisconnectReason.forbidden) return 'forbidden';
+  if (statusCode === 405) return 'blocked';
 
   return 'reconnect';
 }
@@ -155,6 +159,7 @@ async function loadCachedVersion(): Promise<void> {
       typeof raw.fetchedAt === 'number'
     ) {
       versionCache = { version: raw.version as [number, number, number], fetchedAt: raw.fetchedAt };
+      setCurrentWaVersion(versionCache.version);
     }
   } catch {
     // No cached version yet
@@ -191,6 +196,7 @@ async function resolveWaVersion(): Promise<[number, number, number] | undefined>
     );
     if (Array.isArray(version) && version.length === 3) {
       versionCache = { version, fetchedAt: Date.now() };
+      setCurrentWaVersion(version);
       void persistVersion();
       return version;
     }
@@ -206,6 +212,7 @@ async function resolveWaVersion(): Promise<[number, number, number] | undefined>
     );
     if (Array.isArray(version) && version.length === 3) {
       versionCache = { version, fetchedAt: Date.now() };
+      setCurrentWaVersion(version);
       void persistVersion();
       return version;
     }
@@ -218,6 +225,7 @@ async function resolveWaVersion(): Promise<[number, number, number] | undefined>
 
 function invalidateWaVersion(): void {
   versionCache = null;
+  setCurrentWaVersion(null);
   void fs.rm(versionCacheFile, { force: true }).catch(() => undefined);
 }
 
@@ -810,6 +818,26 @@ export class WhatsAppConnector implements ProviderConnector {
           message: wasLinked
             ? 'WhatsApp session was logged out from the phone.'
             : 'WhatsApp closed the pairing attempt. Check that the number is registered on WhatsApp, then try again.',
+        });
+        return;
+      }
+
+      if (action === 'blocked') {
+        // WhatsApp refused the connection before any session existed, so there is nothing to
+        // wipe. The two real causes are a stale client version and a blocked IP; refreshing the
+        // version cache is the one the app can fix by itself on the next attempt.
+        this.pairingActive = false;
+        void this.clearPairingIntent();
+        await this.teardownSocket();
+        invalidateWaVersion();
+        console.error(
+          '[NexaID] WhatsApp refused the connection (405). The server IP is probably blocked ' +
+            '(hosting provider / VPN), or the WhatsApp Web version is out of date.'
+        );
+        this.setState({
+          status: 'error',
+          message:
+            'WhatsApp refused the connection (405). This is not a problem with your number: WhatsApp blocks the IP range of most hosting providers, and it also happens when the WhatsApp Web version is out of date. If you are using the web version, link from the Android app instead, where the engine runs on your phone\'s own connection.',
         });
         return;
       }

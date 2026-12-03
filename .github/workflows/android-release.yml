@@ -175,10 +175,15 @@ jobs:
           - **An engine restart no longer loses the code.** The attempt is remembered on disk, so
             if the engine restarts the same code comes back instead of the flow dropping to the
             phone-number form.
-          - **The engine no longer dies when you switch apps.** This was the cause of most other
-            symptoms: the local engine ran as a plain background service, so Android killed it
-            within seconds of switching to WhatsApp to type the code. It now runs as a foreground
-            service and stays alive while the app is in use.
+          - **A refused connection is reported honestly.** WhatsApp's `<failure reason="405">` used
+            to be treated as a broken session ("start a new pairing attempt"), which can never
+            succeed. It now explains that WhatsApp blocks most hosting-provider IP ranges — the
+            reason the web version hosted on a cloud platform cannot link WhatsApp — and points
+            to the Android app, where the engine runs on the phone's own connection.
+          - **The engine no longer dies when you switch apps.** The local engine ran as a plain
+            background service, so Android killed it within seconds of switching to WhatsApp to
+            type the code. It now runs as a foreground service and stays alive while the app is
+            in use.
           - **The screen catches up after you come back.** Returning from WhatsApp refreshes the
             real state instead of showing what it looked like before you left.
           - **The engine recovers instantly instead of asking you to restart the app.**
@@ -194,6 +199,15 @@ jobs:
             and loses the dialog you were in.
           - A pure-JS TextDecoder is installed on the ICU-less embedded engine, so the WhatsApp
             chunk loads and pairing works on device.
+
+          ### Where to link WhatsApp
+          Linking runs from whatever machine hosts the engine:
+          - **Android app (recommended):** the engine runs on your phone, so the connection uses
+            your mobile connection.
+          - **Web version on a cloud host:** WhatsApp rejects most datacenter IP ranges, so
+            linking usually fails there with "WhatsApp refused the connection (405)". This is a
+            WhatsApp restriction, not an app bug.
+          - A VPN can also be refused. If pairing fails while a VPN is on, try turning it off.
 
           ### Updating
           - This build is signed with the project's stable release key, so later updates install over it.

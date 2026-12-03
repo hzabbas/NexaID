@@ -4,6 +4,7 @@ import type { CountryCode } from 'libphonenumber-js';
 import { config } from '../config.js';
 import type { ConnectorRegistry } from '../connectors/registry.js';
 import type { PlatformId } from '../connectors/types.js';
+import { currentWaVersion } from '../connectors/waVersion.js';
 import { normalizePhoneNumber } from '../phone/normalize.js';
 import type { LookupRateLimiter } from '../security/rateLimit.js';
 import { createWorkspaceId, isValidWorkspaceId } from '../security/workspace.js';
@@ -32,6 +33,8 @@ export function createApiRouter(
       service: 'nexaid-api',
       uptimeSeconds: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
+      // `null` means the runtime lookup failed and Baileys' bundled version is in use.
+      whatsappWebVersion: currentWaVersion(),
     });
   });
 

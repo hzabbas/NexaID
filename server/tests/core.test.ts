@@ -139,8 +139,17 @@ test('classifyDisconnect wipes only genuinely unusable sessions', () => {
   assert.equal(classifyDisconnect(401), 'logged_out');
   assert.equal(classifyDisconnect(500), 'invalid_session');
   assert.equal(classifyDisconnect(411), 'invalid_session');
-  assert.equal(classifyDisconnect(405), 'invalid_session');
   assert.equal(classifyDisconnect(403), 'forbidden');
+});
+
+/**
+ * 405 is WhatsApp's `<failure reason="405">`: the server refused the connection before any
+ * session existed. Treating it as an invalid session wiped the credentials and told the user to
+ * "start a new pairing attempt", which can never succeed - the real causes are a blocked IP
+ * (most hosting providers) or a stale client version.
+ */
+test('classifyDisconnect reports a refused connection separately from a bad session', () => {
+  assert.equal(classifyDisconnect(405), 'blocked');
 });
 
 /**
