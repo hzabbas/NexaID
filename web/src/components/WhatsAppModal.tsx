@@ -16,6 +16,12 @@ type PairingMode = 'phone' | 'qr';
 
 const ANDROID_APP_USER_AGENT = 'NexaIDAndroid';
 
+/**
+ * Longer than every server-side bound (60s pairing timer + reconnect backoff), so a request that
+ * is still "connecting" after this really is stuck.
+ */
+const STALL_TIMEOUT_MS = 80_000;
+
 export function WhatsAppModal({
   open,
   workspaceId,
@@ -48,6 +54,24 @@ export function WhatsAppModal({
   const isWorking = state.status === 'connecting';
   const linking = state.status === 'connecting' && Boolean(state.pairingCode);
   const attemptActive = showCode || showQr || isWorking;
+
+  /**
+   * Safety net for a request that never resolves.
+   *
+   * Every server-side step is bounded, but if the engine process dies mid-request no state
+   * update can ever arrive and the dialog would spin forever. The dialog sits in the top layer,
+   * so the page-level "reconnecting" banner is hidden behind it - this keeps the user informed
+   * and gives them a way out.
+   */
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (!isWorking) {
+      setStalled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setStalled(true), STALL_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [isWorking]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -296,14 +320,23 @@ export function WhatsAppModal({
               </span>
             </div>
 
-            <button type="submit" className="btn btn-primary" disabled={busy || isWorking}>
-              {busy || isWorking ? (
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy || (isWorking && !stalled)}
+            >
+              {busy || (isWorking && !stalled) ? (
                 <Loader2 size={16} className="spin" aria-hidden="true" />
               ) : (
                 <Smartphone size={16} aria-hidden="true" />
               )}
-              {busy || isWorking ? 'Requesting code...' : 'Get link code'}
+              {busy || (isWorking && !stalled) ? 'Requesting code...' : 'Get link code'}
             </button>
+            {stalled && isWorking && (
+              <p className="field-error" role="alert">
+                WhatsApp did not answer. The local engine may have restarted — try again.
+              </p>
+            )}
           </form>
         )}
 

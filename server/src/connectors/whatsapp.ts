@@ -33,6 +33,11 @@ const MAX_PAIRING_RECONNECT_ATTEMPTS = 4;
 const RECONNECT_BACKOFF_MS = [1_000, 2_500, 5_000, 8_000];
 /** Bounds a whole pairing attempt, including reconnects, so the dialog never hangs. */
 const PAIRING_TIMEOUT_MS = 60_000;
+/**
+ * How long a link code stays usable. WhatsApp invalidates codes after about a minute, so a code
+ * older than this is replaced on the next connect instead of being put back on screen.
+ */
+const PAIRING_CODE_TTL_MS = 60_000;
 const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const VERSION_LOOKUP_TIMEOUT_MS = 4_000;
 const LOOKUP_TIMEOUT_MS = 20_000;
@@ -198,6 +203,8 @@ export class WhatsAppConnector implements ProviderConnector {
   private pairingMode: WhatsAppPairingMode = 'qr';
   private pairingPhone: string | null = null;
   private pairingCodeRequested = false;
+  /** When the code currently on screen was issued, used to expire it instead of guessing. */
+  private pairingCodeIssuedAt = 0;
   /** True from the moment a pairing attempt starts until it succeeds or fails for good. */
   private pairingActive = false;
   /** Set as soon as WhatsApp confirms the device link, before the socket is reopened. */
@@ -290,11 +297,18 @@ export class WhatsAppConnector implements ProviderConnector {
   }
 
   /**
-   * Fails the attempt if WhatsApp never gets anywhere. `force` makes the timer fire even while a
-   * code is on screen, which is the last resort when a code request failed on a socket that was
-   * already replaced and no further close event will arrive.
+   * Fails the attempt if WhatsApp never gets anywhere.
+   *
+   * `force` makes the timer fire even while a code is on screen. That is needed in two cases: a
+   * code request failed on a socket that was already replaced (so no further close event will
+   * arrive), and a code that is being kept across a reconnect has to end the attempt once it
+   * expires instead of sitting there forever.
    */
-  private armPairingTimer(generation: number, force = false): void {
+  private armPairingTimer(
+    generation: number,
+    options: { force?: boolean; timeoutMs?: number; expired?: boolean } = {}
+  ): void {
+    const { force = false, timeoutMs = PAIRING_TIMEOUT_MS, expired = false } = options;
     this.clearPairingTimer();
     this.pairingTimer = setTimeout(() => {
       this.pairingTimer = null;
@@ -306,10 +320,12 @@ export class WhatsAppConnector implements ProviderConnector {
       this.pairingActive = false;
       this.setState({
         status: 'error',
-        message:
-          'WhatsApp did not answer the pairing request. Check your internet connection (a VPN may be required) and try again.',
+        pairingCode: undefined,
+        message: expired
+          ? 'That link code expired. Tap Regenerate to get a new one.'
+          : 'WhatsApp did not answer the pairing request. Check your internet connection (a VPN may be required) and try again.',
       });
-    }, PAIRING_TIMEOUT_MS);
+    }, timeoutMs);
   }
 
   /** Starts a fresh WhatsApp linking attempt. Resolves immediately with the initial state. */
@@ -325,6 +341,7 @@ export class WhatsAppConnector implements ProviderConnector {
     this.linked = false;
     this.deviceRegistered = false;
     this.pairingCodeRequested = false;
+    this.pairingCodeIssuedAt = 0;
     this.pairingActive = true;
     this.pairingMode = mode;
     this.pairingPhone = phoneDigits ?? null;
@@ -521,6 +538,7 @@ export class WhatsAppConnector implements ProviderConnector {
       // A code was handed out, so the transport is healthy again: give the next drop a full
       // retry budget instead of counting it against earlier failures.
       this.reconnectAttempts = 0;
+      this.pairingCodeIssuedAt = Date.now();
       this.setState({
         status: 'pending_pair_code',
         pairingCode: formatPairingCode(code),
@@ -534,7 +552,7 @@ export class WhatsAppConnector implements ProviderConnector {
         // A (possibly stale) code is still on screen. The close handler may already have run, so
         // nothing would ever move the UI again if we simply returned; keep the pairing timer
         // armed as a backstop so the user gets an error instead of a dialog that spins forever.
-        this.armPairingTimer(generation, true);
+        this.armPairingTimer(generation, { force: true });
         return;
       }
 
@@ -692,12 +710,17 @@ export class WhatsAppConnector implements ProviderConnector {
         return;
       }
 
-      // A link code is bound to the handshake that produced it, so a dropped socket always
-      // invalidates it. Ask for a fresh code on the new socket; the panel keeps showing the old
-      // one (with a "refreshing" hint) until the new code arrives, so the UI never falls back to
-      // the number form.
+      // A link code is tied to the device identity, not to the socket, so a reconnect normally
+      // leaves it valid. Regenerating it on every blip silently changed the code while the user
+      // was typing the one on screen, which WhatsApp rejects with "Couldn't link device".
+      // A fresh code is only requested when there is none, or when the old one has expired.
+      const keepsCode =
+        Boolean(this.state.pairingCode) &&
+        Date.now() - this.pairingCodeIssuedAt < PAIRING_CODE_TTL_MS;
       if (wasPairing && !registered && this.pairingMode === 'phone' && this.pairingPhone) {
-        this.pairingCodeRequested = false;
+        if (!keepsCode) {
+          this.pairingCodeRequested = false;
+        }
       }
 
       const delay = registered
@@ -705,17 +728,25 @@ export class WhatsAppConnector implements ProviderConnector {
         : RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempts - 1, RECONNECT_BACKOFF_MS.length - 1)];
 
       this.setState({
-        status: this.state.pairingCode ? 'pending_pair_code' : 'connecting',
-        ...(this.state.pairingCode ? { pairingCode: this.state.pairingCode } : {}),
+        status: keepsCode ? 'pending_pair_code' : 'connecting',
+        ...(keepsCode ? { pairingCode: this.state.pairingCode } : { pairingCode: undefined }),
         phoneMasked: this.state.phoneMasked,
         message: registered
           ? 'Finishing WhatsApp device linking...'
-          : this.state.pairingCode
-            ? 'Refreshing your link code...'
+          : keepsCode
+            ? 'Reconnecting to WhatsApp. Your code is still valid.'
             : `Connecting to WhatsApp (attempt ${this.reconnectAttempts}/${attemptBudget})...`,
       });
 
-      if (!this.state.pairingCode) {
+      if (keepsCode) {
+        // End the attempt when the code on screen expires, so a socket that never reconnects
+        // cannot leave the dialog waiting on a code that can no longer be accepted.
+        const remaining = Math.max(
+          5_000,
+          PAIRING_CODE_TTL_MS - (Date.now() - this.pairingCodeIssuedAt)
+        );
+        this.armPairingTimer(generation, { force: true, timeoutMs: remaining, expired: true });
+      } else {
         this.armPairingTimer(generation);
       }
 
@@ -931,6 +962,7 @@ export class WhatsAppConnector implements ProviderConnector {
     this.contactCache.clear();
     this.pairingActive = false;
     this.pairingCodeRequested = false;
+    this.pairingCodeIssuedAt = 0;
     this.deviceRegistered = false;
     this.reconnectAttempts = 0;
     this.setState({

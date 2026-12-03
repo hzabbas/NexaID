@@ -22,14 +22,54 @@ export class ApiError extends Error {
 }
 
 const ENGINE_UNREACHABLE =
-  'Cannot reach the local NexaID engine. Close and reopen the app, then try again.';
+  'The local NexaID engine is restarting. Please try again in a moment.';
+
+/** The engine lives in the same app, so a failed connection usually means "not up yet". */
+const RETRY_DELAYS_MS = [300, 700, 1_200, 2_000];
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
 
 function toFriendlyNetworkError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
-  if (error instanceof DOMException && error.name === 'AbortError') {
+  if (isAbortError(error)) {
     return new ApiError('The local NexaID engine took too long to answer. Please try again.');
   }
   return new ApiError(ENGINE_UNREACHABLE);
+}
+
+/**
+ * Sends a request, retrying connection failures.
+ *
+ * Android can restart the embedded engine at any moment (process reclaim, watchdog, engine
+ * crash). Those restarts take a couple of seconds, and without a retry every request issued in
+ * that window surfaced as a fatal "cannot reach the engine" error - which made a brief blip look
+ * like a broken app. Timeouts are not retried: the request may already have been processed.
+ */
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      lastError = error;
+      if (isAbortError(error) || attempt === RETRY_DELAYS_MS.length) break;
+      await new Promise((resolve) => window.setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  throw lastError;
 }
 
 async function requestJson<T>(
@@ -46,16 +86,11 @@ async function requestJson<T>(
     headers.set('x-workspace-id', workspaceId);
   }
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
   let response: Response;
   try {
-    response = await fetch(url, { ...options, headers, signal: controller.signal });
+    response = await fetchWithRetry(url, { ...options, headers }, timeoutMs);
   } catch (error) {
     throw toFriendlyNetworkError(error);
-  } finally {
-    window.clearTimeout(timer);
   }
 
   const data = await response.json().catch(() => ({}));

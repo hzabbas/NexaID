@@ -3,6 +3,15 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+      The whole backend of this app is the embedded Node.js engine. Without a foreground
+      service Android treats the :node process as cached and reclaims it within seconds of the
+      user switching away - which is exactly what happens while typing the WhatsApp link code
+      in another app. The service keeps the engine alive for as long as the app is in use.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -16,6 +25,7 @@
         <service
             android:name=".NodeService"
             android:exported="false"
+            android:foregroundServiceType="dataSync"
             android:process=":node" />
 
         <activity

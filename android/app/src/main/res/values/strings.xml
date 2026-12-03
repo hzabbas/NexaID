@@ -10,4 +10,9 @@
     <string name="boot_copy_log">Copy log</string>
     <string name="boot_collecting_log">Collecting diagnostics...</string>
     <string name="boot_log_copied">Boot log copied</string>
+    <string name="engine_channel_name">Local engine</string>
+    <string name="engine_channel_description">Keeps the NexaID engine running while the app is open.</string>
+    <string name="engine_notification_title">NexaID is running</string>
+    <string name="engine_notification_text">Keeping your messenger sessions connected.</string>
+    <string name="engine_notification_restarting">Restarting the local engine...</string>
 </resources>

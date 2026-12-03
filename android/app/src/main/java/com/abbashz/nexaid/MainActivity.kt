@@ -1,5 +1,6 @@
 package com.abbashz.nexaid
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
@@ -9,6 +10,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -81,21 +83,56 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var activityResumed = false
 
+    /** Only one engine recovery may run at a time. */
+    private val recovering = AtomicBoolean(false)
+
     private val nodeConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             serviceBound = true
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            // The :node process is gone; the health poller restarts it and records why it exited.
-            serviceBound = false
-            nodeProcessDied.set(true)
+            // The :node process is gone. Recover right away instead of leaving the user on
+            // "Cannot reach the local NexaID engine" until the 15s watchdog notices.
+            onEngineLost()
         }
 
         override fun onBindingDied(name: ComponentName?) {
-            serviceBound = false
-            nodeProcessDied.set(true)
+            // The binding itself is dead and cannot be reused; it has to be recreated.
+            onEngineLost()
         }
+    }
+
+    /**
+     * Restarts the embedded engine after the `:node` process died.
+     *
+     * The web client already reconnects on its own once the engine answers again, so this only
+     * has to bring the process back - no page reload, which would drop the dialog the user is in.
+     */
+    private fun onEngineLost() {
+        serviceBound = false
+        nodeProcessDied.set(true)
+        if (destroyed || !pageLoaded) return
+        if (!recovering.compareAndSet(false, true)) return
+
+        Thread({
+            try {
+                // Give the system a moment to finish tearing the old process down.
+                Thread.sleep(250)
+                if (destroyed) return@Thread
+                restartEngineBlocking()
+
+                val deadline = SystemClock.elapsedRealtime() + ENGINE_RECOVERY_TIMEOUT_MS
+                while (!destroyed && SystemClock.elapsedRealtime() < deadline) {
+                    if (probeHealth()) return@Thread
+                    Thread.sleep(300)
+                }
+            } catch (_: InterruptedException) {
+                // Activity is going away
+            } finally {
+                recovering.set(false)
+            }
+        }, "nexaid-engine-recovery").start()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -143,6 +180,7 @@ class MainActivity : AppCompatActivity() {
 
         Thread({ recordNodeExitInfo() }, "nexaid-exit-info").start()
         NodeRuntime.clearStatus(this)
+        requestNotificationPermissionIfNeeded()
         bindNodeService()
         waitForEmbeddedServer()
     }
@@ -239,11 +277,41 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindNodeService() {
         nodeProcessDied.set(false)
+        // Promote the :node process to a foreground service *before* binding. A bound-only
+        // service lives in a cached process, which Android reclaims as soon as the user switches
+        // to WhatsApp to type the link code.
+        startEngineForeground()
         bindRequested = bindService(
             Intent(this, NodeService::class.java),
             nodeConnection,
             Context.BIND_AUTO_CREATE
         )
+    }
+
+    private fun startEngineForeground() {
+        val intent = Intent(this, NodeService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {
+            // Binding still starts the engine even when the promotion is refused (for example
+            // when Android blocks a background start); the app keeps working in the foreground.
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        try {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        } catch (_: Exception) {
+            // Without the permission the service still runs, the notification is just hidden.
+        }
     }
 
     private fun unbindNodeService() {
@@ -675,5 +743,8 @@ class MainActivity : AppCompatActivity() {
 
         /** How long a still-existing process may stay unresponsive before it is restarted. */
         private const val WATCHDOG_HUNG_MS = 180_000L
+
+        /** How long an engine restart triggered by a lost binding may take to answer. */
+        private const val ENGINE_RECOVERY_TIMEOUT_MS = 45_000L
     }
 }

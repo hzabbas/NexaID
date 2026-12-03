@@ -117,6 +117,37 @@ export function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  /**
+   * Re-reads the connector states without showing the boot screen.
+   *
+   * A WebSocket reconnect does not replay what was missed: the app is backgrounded while the
+   * user types the WhatsApp code, and Android may freeze the page for minutes. Without this the
+   * UI would keep showing whatever it had before the pause, which looks like the flow "jumped
+   * back" or "froze".
+   */
+  const resyncStates = useCallback(async () => {
+    try {
+      const data = await bootstrapWorkspace();
+      setStates((prev) => ({
+        telegram: isNewerState(data.states.telegram, prev.telegram)
+          ? data.states.telegram
+          : prev.telegram,
+        whatsapp: isNewerState(data.states.whatsapp, prev.whatsapp)
+          ? data.states.whatsapp
+          : prev.whatsapp,
+      }));
+      setQuota(data.quota);
+      setEngineOnline(true);
+    } catch {
+      // The health watchdog owns engine recovery; a failed resync is not fatal on its own.
+    }
+  }, []);
+
+  const resyncRef = useRef(resyncStates);
+  useEffect(() => {
+    resyncRef.current = resyncStates;
+  }, [resyncStates]);
+
   // Watchdog: the embedded engine can be restarted by Android, so poll instead of assuming.
   // A recovery (offline -> online) re-reads the workspace and forces a fresh WebSocket.
   const engineOnlineRef = useRef(true);
@@ -169,6 +200,8 @@ export function App() {
 
       nextSocket.onopen = () => {
         reconnectDelay = WS_RECONNECT_MIN_MS;
+        // Catch up on anything that happened while the socket (or the page) was suspended.
+        void resyncRef.current();
       };
 
       nextSocket.onmessage = (event) => {
