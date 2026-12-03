@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { normalizePhoneNumber } from '../src/phone/normalize.js';
 import { LookupRateLimiter } from '../src/security/rateLimit.js';
 import { createWorkspaceId, isValidWorkspaceId, maskPhone } from '../src/security/workspace.js';
-import { classifyDisconnect } from '../src/connectors/whatsapp.js';
+import { classifyDisconnect, readPendingPairing } from '../src/connectors/whatsapp.js';
 
 test('normalizePhoneNumber normalizes local and international formats', () => {
   const irLocal = normalizePhoneNumber('09123456789', 'IR');
@@ -167,6 +170,68 @@ test('WhatsAppConnector cancels a pairing without logging out a linked account',
   assert.equal(state.status, 'disconnected');
   assert.equal(state.pairingCode, undefined);
   assert.equal(state.qrDataUrl, undefined);
+});
+
+/**
+ * WhatsApp accepts a link code only while the companion still holds the registration that
+ * produced it: the code lives in `creds.pairingCode` and the pending identity in `creds.me`.
+ * An engine restart that forgets either one leaves the user with a code WhatsApp answers with
+ * "Couldn't link device", which is what happened on device.
+ */
+test('a phone pairing survives an engine restart while the code is still valid', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexaid-pairing-'));
+
+  try {
+    await fs.writeFile(
+      path.join(dir, 'creds.json'),
+      JSON.stringify({ registered: false, pairingCode: 'BWK646MA', me: { id: '989123456789@s.whatsapp.net' } })
+    );
+    await fs.writeFile(
+      path.join(dir, 'pairing-intent.json'),
+      JSON.stringify({ mode: 'phone', phone: '989123456789', issuedAt: Date.now() })
+    );
+
+    const pending = await readPendingPairing(dir);
+    assert.ok(pending, 'a fresh pairing intent must be restorable');
+    assert.equal(pending.code, 'BWK646MA');
+    assert.equal(pending.phone, '989123456789');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an expired or half-written pairing is not restored', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexaid-pairing-'));
+
+  try {
+    // Expired: WhatsApp would reject the code, so the app must ask for a new one.
+    await fs.writeFile(
+      path.join(dir, 'creds.json'),
+      JSON.stringify({ registered: false, pairingCode: 'BWK646MA', me: { id: '989123456789@s.whatsapp.net' } })
+    );
+    await fs.writeFile(
+      path.join(dir, 'pairing-intent.json'),
+      JSON.stringify({ mode: 'phone', phone: '989123456789', issuedAt: Date.now() - 10 * 60_000 })
+    );
+    assert.equal(await readPendingPairing(dir), null);
+
+    // Half-written: the intent exists but Baileys never stored a code.
+    await fs.writeFile(
+      path.join(dir, 'creds.json'),
+      JSON.stringify({ registered: false, me: { id: '989123456789@s.whatsapp.net' } })
+    );
+    await fs.writeFile(
+      path.join(dir, 'pairing-intent.json'),
+      JSON.stringify({ mode: 'phone', phone: '989123456789', issuedAt: Date.now() })
+    );
+    assert.equal(await readPendingPairing(dir), null);
+
+    // No intent at all (QR pairing, or nothing in flight).
+    await fs.rm(path.join(dir, 'pairing-intent.json'), { force: true });
+    assert.equal(await readPendingPairing(dir), null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('isNewerState keeps the freshest connector state regardless of arrival order', async () => {

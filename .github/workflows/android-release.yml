@@ -166,27 +166,22 @@ jobs:
           3. Open NexaID and link Telegram and/or WhatsApp.
 
           ### What is fixed in this build
-          - **The engine no longer dies when you switch apps.** This was the real cause of almost
-            every symptom: the local engine ran as a plain background service, so Android killed
-            it within seconds of switching to WhatsApp to type the link code. The app then showed
-            "Cannot reach the local NexaID engine", the code became useless, WhatsApp answered
-            "Couldn't link device", and Telegram dropped its session. The engine now runs as a
-            foreground service and stays alive while the app is in use.
-          - **The link code stays valid while you type it.** A dropped connection used to make the
-            app silently request a new code behind the old one, so the code on screen was already
-            dead when WhatsApp checked it. The code is now kept for its full validity window and
-            only replaced once it actually expires.
-          - **The engine recovers instantly instead of asking you to restart the app.** If the
-            engine process is ever lost, it is restarted immediately and the UI reconnects on its
-            own.
-          - **The screen catches up after you come back.** Returning from WhatsApp now refreshes
-            the real state instead of showing what it looked like before you left.
-          - **WhatsApp linking no longer falls back to the phone-number form.** After the code was
-            accepted, WhatsApp closes the socket to finish the device link; that close was treated
-            as a failure, which wiped the freshly created session and sent the screen back to step
-            one. The session is now kept and the app reconnects to complete the link.
-          - **The dialog can no longer sit on "Connecting..." forever.** Every step is bounded and
-            ends with a readable message.
+          - **WhatsApp no longer answers "Couldn't link device".** The 8-digit code is a *local*
+            secret: Baileys registers it with WhatsApp in the same handshake that creates the
+            pending device. WhatsApp always restarts that connection once, and on the reconnect
+            the app was discarding the pending registration — so the code on screen looked
+            correct but matched nothing on WhatsApp's side. The registration is now kept for as
+            long as the code is valid.
+          - **An engine restart no longer loses the code.** The attempt is remembered on disk, so
+            if the engine restarts the same code comes back instead of the flow dropping to the
+            phone-number form.
+          - **The engine no longer dies when you switch apps.** This was the cause of most other
+            symptoms: the local engine ran as a plain background service, so Android killed it
+            within seconds of switching to WhatsApp to type the code. It now runs as a foreground
+            service and stays alive while the app is in use.
+          - **The screen catches up after you come back.** Returning from WhatsApp refreshes the
+            real state instead of showing what it looked like before you left.
+          - **The engine recovers instantly instead of asking you to restart the app.**
           - **"Cancel" no longer signs you out.** Aborting an attempt used to call the real
             WhatsApp logout; it now cancels only the pending attempt.
           - **Telegram stays signed in.** The MTProto session is saved and restored, so a restart

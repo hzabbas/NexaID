@@ -59,6 +59,45 @@ function formatPairingCode(code: string): string {
   return clean.length === 8 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
 }
 
+export interface PendingPairing {
+  /** The raw 8-character code Baileys registered, as stored in `creds.pairingCode`. */
+  code: string;
+  /** Digits only, as stored in the intent file. */
+  phone: string;
+  issuedAt: number;
+}
+
+/**
+ * Reads a phone pairing that was in progress when the engine stopped.
+ *
+ * `requestPairingCode` writes the code into `creds.pairingCode` and the pending registration into
+ * `creds.me`; the intent file records that this was a *phone* pairing and when the code was
+ * issued. Both halves are needed, and both expire: WhatsApp stops accepting a code after about a
+ * minute, so an older one is useless and is discarded.
+ */
+export async function readPendingPairing(authDir: string): Promise<PendingPairing | null> {
+  let intent: { mode?: unknown; phone?: unknown; issuedAt?: unknown };
+  try {
+    intent = JSON.parse(await fs.readFile(path.join(authDir, 'pairing-intent.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+
+  const phone = typeof intent.phone === 'string' ? intent.phone : '';
+  const issuedAt = typeof intent.issuedAt === 'number' ? intent.issuedAt : 0;
+  if (intent.mode !== 'phone' || !phone || !issuedAt) return null;
+  if (Date.now() - issuedAt >= PAIRING_CODE_TTL_MS) return null;
+
+  try {
+    const creds = JSON.parse(await fs.readFile(path.join(authDir, 'creds.json'), 'utf8'));
+    const code = typeof creds?.pairingCode === 'string' ? creds.pairingCode.trim() : '';
+    if (!code) return null;
+    return { code, phone, issuedAt };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * What the connector should do when WhatsApp closes the socket.
  *
@@ -240,6 +279,10 @@ export class WhatsAppConnector implements ProviderConnector {
     if (this.state.status === 'connected') return;
 
     try {
+      // A phone pairing interrupted by an engine restart must come back with the same code,
+      // otherwise the user is left staring at a code that can no longer be accepted.
+      if (await this.restorePairingIntent()) return;
+
       const credsFile = path.join(this.authDir, 'creds.json');
       let registered = false;
       try {
@@ -296,6 +339,95 @@ export class WhatsAppConnector implements ProviderConnector {
     }
   }
 
+  private get pairingIntentFile(): string {
+    return path.join(this.authDir, 'pairing-intent.json');
+  }
+
+  /**
+   * True while a phone-number link is genuinely in progress and the code on screen still counts.
+   *
+   * `creds.me` and `creds.pairingCode` are the pending registration WhatsApp is waiting to
+   * confirm, so they must survive a reconnect. They may only be discarded once the code has
+   * expired or the attempt is over.
+   */
+  private hasPendingPhonePairing(): boolean {
+    if (!this.pairingActive || this.pairingMode !== 'phone' || !this.pairingPhone) return false;
+    if (!this.state.pairingCode) return false;
+    return Date.now() - this.pairingCodeIssuedAt < PAIRING_CODE_TTL_MS;
+  }
+
+  /**
+   * Remembers that a phone pairing is in progress, so an engine restart (watchdog, crash, process
+   * reclaim) can put the same code back on screen instead of silently dropping the attempt.
+   */
+  private async savePairingIntent(): Promise<void> {
+    if (this.pairingMode !== 'phone' || !this.pairingPhone) return;
+    try {
+      await fs.mkdir(this.authDir, { recursive: true });
+      await fs.writeFile(
+        this.pairingIntentFile,
+        JSON.stringify({
+          mode: 'phone',
+          phone: this.pairingPhone,
+          issuedAt: this.pairingCodeIssuedAt,
+        }),
+        'utf8'
+      );
+    } catch {
+      // Losing the intent only costs the user one extra attempt after a restart
+    }
+  }
+
+  private async clearPairingIntent(): Promise<void> {
+    try {
+      await fs.rm(this.pairingIntentFile, { force: true });
+    } catch {
+      // Nothing to remove
+    }
+  }
+
+  /**
+   * Re-opens a phone pairing that was interrupted by an engine restart.
+   *
+   * The code itself lives in `creds.pairingCode` and the pending registration in `creds.me`, both
+   * written by Baileys, so the exact code the user was looking at can be restored as long as it
+   * has not expired. Returns false when there is nothing (valid) to restore.
+   */
+  private async restorePairingIntent(): Promise<boolean> {
+    const pending = await readPendingPairing(this.authDir);
+    if (!pending) return false;
+
+    const { code, phone, issuedAt } = pending;
+
+    this.pairingActive = true;
+    this.pairingMode = 'phone';
+    this.pairingPhone = phone;
+    this.pairingCodeRequested = true;
+    this.pairingCodeIssuedAt = issuedAt;
+
+    const generation = this.sessionGeneration;
+    this.setState({
+      status: 'pending_pair_code',
+      pairingCode: formatPairingCode(code),
+      phoneMasked: maskPhone(`+${phone}`),
+      message: 'Open WhatsApp > Linked devices > Link with phone number, then enter this code.',
+    });
+    this.armPairingTimer(generation, {
+      force: true,
+      timeoutMs: Math.max(5_000, PAIRING_CODE_TTL_MS - (Date.now() - issuedAt)),
+      expired: true,
+    });
+
+    void this.openSocket(generation).catch((err) => {
+      if (generation !== this.sessionGeneration) return;
+      this.setState({
+        status: 'error',
+        message: `Could not restore the WhatsApp pairing: ${describeError(err)}`,
+      });
+    });
+    return true;
+  }
+
   /**
    * Fails the attempt if WhatsApp never gets anywhere.
    *
@@ -318,6 +450,8 @@ export class WhatsAppConnector implements ProviderConnector {
       }
       if (this.state.status === 'connected') return;
       this.pairingActive = false;
+      // The code is gone either way, so an engine restart must not try to restore it.
+      void this.clearPairingIntent();
       this.setState({
         status: 'error',
         pairingCode: undefined,
@@ -375,6 +509,7 @@ export class WhatsAppConnector implements ProviderConnector {
       if (generation !== this.sessionGeneration) return;
       this.clearPairingTimer();
       this.pairingActive = false;
+      void this.clearPairingIntent();
       this.setState({
         status: 'error',
         message: `WhatsApp engine failed to start: ${describeError(err)}`,
@@ -390,10 +525,15 @@ export class WhatsAppConnector implements ProviderConnector {
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
     if (generation !== this.sessionGeneration) return;
 
-    // Baileys picks "log in" versus "start a fresh pairing" purely from `creds.me`. A pairing
-    // attempt that never completed leaves a device identity WhatsApp never confirmed behind,
-    // so a reconnect would try to log in and fail. Clearing it restarts a clean handshake.
-    if (!state.creds.registered && state.creds.me) {
+    // `requestPairingCode` stores the pending registration in `creds.me` and the code itself in
+    // `creds.pairingCode`; the code is a *local* secret that WhatsApp only knows because that
+    // same `companion_hello` IQ registered it. Baileys picks registration-vs-login purely from
+    // `creds.me`, so clearing it during an active phone pairing turns the reconnect into a
+    // brand-new registration and the code the user is typing stops matching anything - which is
+    // exactly the "Couldn't link device" answer from WhatsApp.
+    // A leftover identity is only cleared when no pairing is in flight (abandoned attempt,
+    // crashed registration), where it would otherwise make the next connect try to log in.
+    if (!state.creds.registered && state.creds.me && !this.hasPendingPhonePairing()) {
       state.creds.me = undefined;
       state.creds.pairingCode = undefined;
       await saveCreds();
@@ -539,6 +679,8 @@ export class WhatsAppConnector implements ProviderConnector {
       // retry budget instead of counting it against earlier failures.
       this.reconnectAttempts = 0;
       this.pairingCodeIssuedAt = Date.now();
+      // Remember the attempt so an engine restart can put this exact code back on screen.
+      void this.savePairingIntent();
       this.setState({
         status: 'pending_pair_code',
         pairingCode: formatPairingCode(code),
@@ -629,6 +771,8 @@ export class WhatsAppConnector implements ProviderConnector {
       this.linked = true;
       this.pairingActive = false;
       this.clearPairingTimer();
+      // The link is done (or the session is live again); there is nothing left to restore.
+      void this.clearPairingIntent();
 
       const rawId = sock.user?.id ?? '';
       const phoneDigits = rawId.split(':')[0]?.split('@')[0];
@@ -701,6 +845,7 @@ export class WhatsAppConnector implements ProviderConnector {
       if (this.reconnectAttempts > attemptBudget) {
         this.sock = null;
         this.pairingActive = false;
+        void this.clearPairingIntent();
         this.setState({
           status: 'error',
           message: errorMessage
