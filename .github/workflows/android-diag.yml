@@ -153,6 +153,17 @@ jobs:
           echo "=== PIDS ==="
           adb shell ps -A | grep nexaid || echo "NO_PROCESS"
 
+          # The engine must run as a foreground service; that is what stops Android from
+          # reclaiming the :node process while the user is in WhatsApp typing the code.
+          echo "=== FOREGROUND SERVICE ==="
+          FGS_DUMP=$(adb shell dumpsys activity services $PKG 2>/dev/null | grep -E "ServiceRecord|isForeground" | head -n 12 || true)
+          echo "$FGS_DUMP"
+          if printf '%s' "$FGS_DUMP" | grep -q "isForeground=true"; then
+            echo "FGS_OK: engine service runs in the foreground"
+          else
+            echo "FGS_MISSING: engine service is not a foreground service"
+          fi
+
           # WhatsApp pairing over the real engine. QR mode must reach pending_qr (WhatsApp's servers
           # hand out a QR without any phone); link-code mode uses a placeholder number, so its
           # outcome is informational. Any "without ICU" error fails the job.
@@ -234,6 +245,10 @@ jobs:
           fi
           if grep -aqi "without ICU" "$OUT/pairing.txt" "$OUT/startqr.body" "$OUT/paircode.body" 2>/dev/null; then
             echo "::error::WhatsApp pairing hit an ICU-only API on the no-ICU engine"
+            exit 1
+          fi
+          if ! printf '%s' "$FGS_DUMP" | grep -q "isForeground=true"; then
+            echo "::error::The engine service is not running in the foreground; Android will kill it when the app is backgrounded"
             exit 1
           fi
           case "$QR_STATUS" in
