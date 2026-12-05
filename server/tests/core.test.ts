@@ -25,28 +25,45 @@ test('normalizePhoneNumber throws on invalid phone strings', () => {
   assert.throws(() => normalizePhoneNumber('123', 'IR'));
 });
 
-test('LookupRateLimiter enforces cooldown and daily 15-lookup cap', () => {
-  const limiter = new LookupRateLimiter(15, 3000);
+/**
+ * The only remaining lookup guard is the short cooldown. The old 15-per-24-hours cap is gone
+ * for good: after the cooldown a workspace may keep looking numbers up indefinitely.
+ */
+test('LookupRateLimiter enforces only the cooldown, with no daily cap', () => {
+  const limiter = new LookupRateLimiter(3000);
   const wsId = createWorkspaceId();
   let now = 1_700_000_000_000;
 
   const first = limiter.checkAndConsume(wsId, now);
   assert.equal(first.allowed, true);
-  assert.equal(first.snapshot.remaining, 14);
+  assert.equal(first.snapshot.lastLookupAt, new Date(now).toISOString());
 
   const tooFast = limiter.checkAndConsume(wsId, now + 1000);
   assert.equal(tooFast.allowed, false);
+  assert.equal(tooFast.retryAfterMs, 2000);
+  assert.match(tooFast.reason ?? '', /wait 2s/);
 
-  for (let i = 1; i < 15; i += 1) {
-    now += 4000;
+  // Far more than the former 15-per-day limit, spread over a whole day.
+  for (let i = 0; i < 500; i += 1) {
+    now += 3000;
     const res = limiter.checkAndConsume(wsId, now);
-    assert.equal(res.allowed, true);
+    assert.equal(res.allowed, true, `lookup ${i + 2} must not be refused`);
   }
+  // No quota-shaped field is reported any more.
+  assert.deepEqual(Object.keys(first.snapshot).sort(), ['cooldownMs', 'lastLookupAt']);
+});
 
-  now += 4000;
-  const blocked = limiter.checkAndConsume(wsId, now);
-  assert.equal(blocked.allowed, false);
-  assert.equal(blocked.snapshot.remaining, 0);
+test('LookupRateLimiter tracks each workspace separately', () => {
+  const limiter = new LookupRateLimiter(3000);
+  const first = createWorkspaceId();
+  const second = createWorkspaceId();
+  const now = 1_700_000_000_000;
+
+  assert.equal(limiter.checkAndConsume(first, now).allowed, true);
+  assert.equal(limiter.checkAndConsume(second, now).allowed, true);
+  assert.equal(limiter.checkAndConsume(first, now).allowed, false);
+  assert.equal(limiter.getSnapshot(second).lastLookupAt, new Date(now).toISOString());
+  assert.equal(limiter.getSnapshot(createWorkspaceId()).lastLookupAt, null);
 });
 
 test('workspace utilities validate UUIDs and mask phone numbers', () => {

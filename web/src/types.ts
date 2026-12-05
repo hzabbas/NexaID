@@ -23,12 +23,12 @@ export interface ConnectorState {
   revision: number;
 }
 
-export interface QuotaSnapshot {
-  limit: number;
-  used: number;
-  remaining: number;
-  resetAt: string;
+/**
+ * Account-safety pause between two lookups of the same workspace. There is no daily cap.
+ */
+export interface CooldownSnapshot {
   cooldownMs: number;
+  lastLookupAt: string | null;
 }
 
 export interface ServerCapabilities {
@@ -39,7 +39,7 @@ export interface ServerCapabilities {
 export interface WorkspaceBootstrap {
   workspaceId: string;
   states: Record<PlatformId, ConnectorState>;
-  quota: QuotaSnapshot;
+  cooldown: CooldownSnapshot;
   serverCapabilities: ServerCapabilities;
 }
 
@@ -93,5 +93,5 @@ export interface LookupResponse {
   lookupId: string;
   phone: NormalizedPhone;
   results: LookupProfile[];
-  quota: QuotaSnapshot;
+  cooldown: CooldownSnapshot;
 }

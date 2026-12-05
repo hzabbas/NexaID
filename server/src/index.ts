@@ -29,7 +29,7 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
 const registry = new ConnectorRegistry();
-const rateLimiter = new LookupRateLimiter(config.dailyLookupLimit, config.lookupCooldownMs);
+const rateLimiter = new LookupRateLimiter(config.lookupCooldownMs);
 
 app.disable('x-powered-by');
 app.use(
@@ -123,9 +123,16 @@ server.listen(config.port, config.host, () => {
 function shutdown(signal: string): void {
   console.log(`[NexaID] Received ${signal}, shutting down.`);
   clearInterval(sweepTimer);
-  wss.close();
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 4_000).unref();
+  // Close connector transports (and flush pending credential writes) *without* logging anyone
+  // out, so sessions survive the restart. Bounded so a stuck socket cannot hold the process.
+  void Promise.race([
+    registry.shutdown(),
+    new Promise((resolve) => setTimeout(resolve, 3_000).unref()),
+  ]).finally(() => {
+    wss.close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 4_000).unref();
+  });
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -71,8 +71,9 @@ export function PrivacyNoticeDialog({ open, onClose }: PrivacyNoticeDialogProps)
             WhatsApp sessions you authorize yourself.
           </li>
           <li>
-            <strong>Anti-spam guardrails:</strong> Enforces a 15 lookups / 24h cap with a 3-second
-            cooldown to help protect your accounts.
+            <strong>Account safety guardrails:</strong> A 3-second pause between lookups helps
+            protect your accounts from messenger-side flood restrictions. There is no daily
+            lookup cap.
           </li>
           <li>
             <strong>Clean cleanup:</strong> Temporary Telegram contacts are removed immediately

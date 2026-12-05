@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import type { ConnectorRegistry } from '../connectors/registry.js';
 import type { PlatformId } from '../connectors/types.js';
 import { currentWaVersion } from '../connectors/waVersion.js';
+import { ConnectorRequestError } from '../connectors/types.js';
 import { normalizePhoneNumber } from '../phone/normalize.js';
 import type { LookupRateLimiter } from '../security/rateLimit.js';
 import { createWorkspaceId, isValidWorkspaceId } from '../security/workspace.js';
@@ -46,7 +47,7 @@ export function createApiRouter(
     res.json({
       workspaceId,
       states: registry.getStates(workspaceId),
-      quota: rateLimiter.getSnapshot(workspaceId),
+      cooldown: rateLimiter.getSnapshot(workspaceId),
       serverCapabilities: getServerCapabilities(),
     });
   });
@@ -61,7 +62,7 @@ export function createApiRouter(
     res.json({
       workspaceId,
       states: registry.getStates(workspaceId),
-      quota: rateLimiter.getSnapshot(workspaceId),
+      cooldown: rateLimiter.getSnapshot(workspaceId),
       serverCapabilities: getServerCapabilities(),
     });
   });
@@ -193,7 +194,9 @@ export function createApiRouter(
       const state = await wa.startPairing('qr');
       res.json({ state });
     } catch (err) {
-      res.status(500).json({
+      // A refused start (already linked, engine shutting down) is a client mistake, not a crash.
+      const status = err instanceof ConnectorRequestError ? err.statusCode : 500;
+      res.status(status).json({
         error: err instanceof Error ? err.message : 'Failed to initialize WhatsApp QR pairing.',
       });
     }
@@ -223,7 +226,8 @@ export function createApiRouter(
       const state = await wa.startPairing('phone', phoneDigits);
       res.json({ state });
     } catch (err) {
-      res.status(500).json({
+      const status = err instanceof ConnectorRequestError ? err.statusCode : 500;
+      res.status(status).json({
         error: err instanceof Error ? err.message : 'Failed to request a WhatsApp link code.',
       });
     }
@@ -292,12 +296,13 @@ export function createApiRouter(
       return;
     }
 
-    const quotaCheck = rateLimiter.checkAndConsume(workspaceId);
-    if (!quotaCheck.allowed) {
+    const cooldownCheck = rateLimiter.checkAndConsume(workspaceId);
+    if (!cooldownCheck.allowed) {
+      res.setHeader('Retry-After', Math.max(1, Math.ceil(cooldownCheck.retryAfterMs / 1000)));
       res.status(429).json({
-        error: quotaCheck.reason,
-        retryAfterMs: quotaCheck.retryAfterMs,
-        quota: quotaCheck.snapshot,
+        error: cooldownCheck.reason,
+        retryAfterMs: cooldownCheck.retryAfterMs,
+        cooldown: cooldownCheck.snapshot,
       });
       return;
     }
@@ -309,7 +314,7 @@ export function createApiRouter(
       lookupId,
       phone: normalized,
       results,
-      quota: quotaCheck.snapshot,
+      cooldown: cooldownCheck.snapshot,
     });
   });
 

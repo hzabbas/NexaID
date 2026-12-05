@@ -1,8 +1,6 @@
 import { ShieldCheck, LogOut } from 'lucide-react';
-import type { QuotaSnapshot } from '../types';
 
 interface HeaderProps {
-  quota: QuotaSnapshot | null;
   hasAnyConnection: boolean;
   onOpenPrivacy: () => void;
   onDisconnectAll: () => void;
@@ -10,7 +8,6 @@ interface HeaderProps {
 }
 
 export function Header({
-  quota,
   hasAnyConnection,
   onOpenPrivacy,
   onDisconnectAll,
@@ -27,15 +24,6 @@ export function Header({
       </div>
 
       <div className="header-actions">
-        {quota && (
-          <div className="quota-pill" title="Daily lookup safety quota per workspace">
-            <span>Quota</span>
-            <strong>
-              {quota.remaining}/{quota.limit}
-            </strong>
-          </div>
-        )}
-
         <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenPrivacy}>
           <ShieldCheck size={16} aria-hidden="true" />
           About &amp; Safety

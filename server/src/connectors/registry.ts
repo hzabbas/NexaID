@@ -240,6 +240,21 @@ export class ConnectorRegistry {
   }
 
   /**
+   * Transport-only stop for process shutdown: closes every connector's connection (and waits
+   * for pending credential writes) without logging anyone out or deleting session files. The
+   * opposite of `disconnectAll`, which is the explicit user "sign out everywhere" action.
+   */
+  async shutdown(): Promise<void> {
+    const stops: Promise<void>[] = [];
+    for (const session of this.workspaces.values()) {
+      if (session.telegram) stops.push(session.telegram.shutdown().catch(() => undefined));
+      if (session.whatsapp) stops.push(session.whatsapp.shutdown().catch(() => undefined));
+    }
+    await Promise.all(stops);
+    this.workspaces.clear();
+  }
+
+  /**
    * Drops idle workspaces (no sockets, no recent activity) to keep memory flat.
    * Workspaces that still hold a live messenger session are kept: re-linking a device is a
    * visible, disruptive action for the user, so backgrounding the app must not trigger it.
@@ -253,7 +268,14 @@ export class ConnectorRegistry {
       const holdsLiveSession = [session.telegram, session.whatsapp].some((connector) => {
         if (!connector) return false;
         const status = connector.getState().status;
-        return status === 'connected' || status === 'connecting';
+        // `pending_*` covers an in-flight link (a code or QR on screen): dropping the workspace
+        // here would abandon an attempt the user is still in the middle of.
+        return (
+          status === 'connected' ||
+          status === 'connecting' ||
+          status === 'pending_qr' ||
+          status === 'pending_pair_code'
+        );
       });
       if (holdsLiveSession) {
         session.lastActiveAt = now;

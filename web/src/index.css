@@ -149,24 +149,6 @@ body {
   gap: 0.55rem;
 }
 
-.quota-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: 40px;
-  padding: 0.35rem 0.85rem;
-  border-radius: 999px;
-  background: var(--bg-surface-elevated);
-  font-size: 0.84rem;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.quota-pill strong {
-  color: var(--brand-cyan);
-  font-weight: 700;
-}
-
 /* Buttons */
 .btn {
   display: inline-flex;

@@ -555,6 +555,19 @@ export class TelegramConnector implements ProviderConnector {
       message: 'Telegram session disconnected and wiped.',
     });
   }
+
+  /**
+   * Transport-only stop for process shutdown: closes the MTProto connection but keeps the
+   * session file, so the next start restores the same signed-in account (`resume()`).
+   */
+  async shutdown(): Promise<void> {
+    if (!this.client) return;
+    try {
+      await this.client.disconnect();
+    } catch {
+      // A transport that is already gone is fine on shutdown
+    }
+  }
 }
 
 function formatTelegramStatus(status: Api.TypeUserStatus | undefined): string | undefined {

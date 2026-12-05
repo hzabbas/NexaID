@@ -6,6 +6,23 @@ import type { NormalizedPhone } from '../phone/normalize.js';
  */
 export type PlatformId = 'telegram' | 'whatsapp';
 
+/**
+ * A request a connector refuses without changing anything (for example starting a new pairing
+ * while a number is already linked). `statusCode` is the HTTP status the route answers with.
+ *
+ * Lives in this tiny module — not in the WhatsApp connector file — so routes can import it
+ * without pulling the multi-megabyte Baileys chunk into the eagerly-loaded bundle.
+ */
+export class ConnectorRequestError extends Error {
+  readonly statusCode: number;
+
+  constructor(message: string, statusCode = 409) {
+    super(message);
+    this.name = 'ConnectorRequestError';
+    this.statusCode = statusCode;
+  }
+}
+
 export type ConnectorStatus =
   | 'disconnected'
   | 'connecting'
@@ -73,4 +90,10 @@ export interface ProviderConnector {
   getState(): ConnectorState;
   lookup(phone: NormalizedPhone): Promise<LookupProfile>;
   disconnect(): Promise<void>;
+  /**
+   * Transport-only stop for process shutdown: closes the connection and flushes pending state
+   * writes without logging out or deleting anything. Optional; `disconnect()` is the full
+   * user-initiated "sign out and wipe" path and must not be called on shutdown.
+   */
+  shutdown?(): Promise<void>;
 }

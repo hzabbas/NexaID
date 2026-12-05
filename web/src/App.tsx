@@ -23,7 +23,6 @@ import type {
   LookupProfile,
   NormalizedPhone,
   PlatformId,
-  QuotaSnapshot,
   ServerEvent,
 } from './types';
 
@@ -53,7 +52,6 @@ const WS_RECONNECT_MAX_MS = 8_000;
 export function App() {
   const [workspaceId, setWorkspaceId] = useState<string>('');
   const [states, setStates] = useState<Record<PlatformId, ConnectorState>>(INITIAL_STATES);
-  const [quota, setQuota] = useState<QuotaSnapshot | null>(null);
   const [hasDefaultTelegramApi, setHasDefaultTelegramApi] = useState(false);
 
   const [bootError, setBootError] = useState<string | null>(null);
@@ -103,7 +101,6 @@ export function App() {
           ? data.states.whatsapp
           : prev.whatsapp,
       }));
-      setQuota(data.quota);
       setHasDefaultTelegramApi(data.serverCapabilities.hasDefaultTelegramApi);
       setEngineOnline(true);
     } catch (err) {
@@ -136,7 +133,6 @@ export function App() {
           ? data.states.whatsapp
           : prev.whatsapp,
       }));
-      setQuota(data.quota);
       setEngineOnline(true);
     } catch {
       // The health watchdog owns engine recovery; a failed resync is not fatal on its own.
@@ -318,7 +314,6 @@ export function App() {
       });
       activeLookupRef.current = response.lookupId;
       setActivePhone(response.phone);
-      setQuota(response.quota);
 
       const mapped: Partial<Record<PlatformId, LookupProfile>> = {};
       for (const item of response.results) {
@@ -375,7 +370,6 @@ export function App() {
       )}
 
       <Header
-        quota={quota}
         hasAnyConnection={hasAnyConnection}
         onOpenPrivacy={() => setPrivacyModalOpen(true)}
         onDisconnectAll={handleDisconnectAll}
