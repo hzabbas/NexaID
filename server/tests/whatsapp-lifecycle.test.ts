@@ -55,8 +55,15 @@ interface RecordedSocket {
   meAtCreation: boolean;
 }
 
-/** Creates a fake Baileys socket factory whose events and pairing calls are fully scripted. */
-function makeSocketFactory() {
+/**
+ * Creates a fake Baileys socket factory whose events and pairing calls are fully scripted.
+ *
+ * By default it emits the first `connection.update { qr }` shortly after creation, exactly like
+ * Baileys does once the Noise handshake is done. `emitHandshake: false` leaves that out so a test
+ * can prove the connector waits for it instead of just for the raw WebSocket.
+ */
+function makeSocketFactory(options: { emitHandshake?: boolean } = {}) {
+  const { emitHandshake = true } = options;
   const sockets: RecordedSocket[] = [];
 
   const factory = (sockConfig: { auth: { creds: Record<string, unknown> } }): FakeSocket => {
@@ -98,6 +105,9 @@ function makeSocketFactory() {
     };
     record.socket = socket;
     sockets.push(record);
+    if (emitHandshake) {
+      setTimeout(() => socket.__emit('connection.update', { qr: 'test-handshake-ref' }), 0);
+    }
     return socket;
   };
 
@@ -177,6 +187,119 @@ test('a socket drop mid-pairing re-registers the same code on the new connection
     throw new Error('the reconnecting socket must be a registration connection (creds.me dropped)');
   }
   await connector.shutdown();
+});
+
+test('the code request waits for the Noise handshake, not just the WebSocket', async () => {
+  const { factory, sockets } = makeSocketFactory({ emitHandshake: false });
+  setSocketFactoryForTests(factory as never);
+  const states: ConnectorState[] = [];
+  const connector = new WhatsAppConnector('ws-handshake', (state) => states.push(state));
+
+  await connector.startPairing('phone', '989123456789');
+  await waitFor('socket', () => sockets.length >= 1);
+
+  // The fake WebSocket is already open, but Baileys has not finished the handshake (no qr).
+  await sleep(400);
+  if (sockets[0].pairingCalls.length !== 0) {
+    throw new Error('requestPairingCode must not run before the Noise handshake completes');
+  }
+
+  sockets[0].socket.__emit('connection.update', { qr: 'handshake-done' });
+  await waitFor('code request after handshake', () => sockets[0].pairingCalls.length === 1);
+  await waitFor('code on screen', () => Boolean(currentState(states).pairingCode));
+  await connector.shutdown();
+});
+
+test('a registered session with a stale pairing intent resumes as a session, not a code', async () => {
+  const { factory, sockets } = makeSocketFactory();
+  setSocketFactoryForTests(factory as never);
+  const workspaceId = 'ws-registered-intent';
+  const dir = path.join(config.sessionStorageDir, workspaceId, 'whatsapp');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, 'creds.json'),
+    JSON.stringify({ registered: true, me: { id: '989123456789@s.whatsapp.net' } })
+  );
+  // Left behind by a link that succeeded just before the engine restarted.
+  await fs.writeFile(
+    path.join(dir, 'pairing-intent.json'),
+    JSON.stringify({ mode: 'phone', phone: '989123456789', issuedAt: Date.now() })
+  );
+
+  const states: ConnectorState[] = [];
+  const connector = new WhatsAppConnector(workspaceId, (state) => states.push(state));
+  await connector.resume();
+  await waitFor('restored socket', () => sockets.length >= 1);
+
+  if (currentState(states).pairingCode) {
+    throw new Error('a completed registration must not be shown as a pending pairing code');
+  }
+  if (!sockets[0].meAtCreation) {
+    throw new Error('a registered session must reconnect with its saved identity');
+  }
+
+  sockets[0].socket.__emit('connection.update', { connection: 'open' });
+  await waitFor('connected', () => currentState(states).status === 'connected');
+  await connector.shutdown();
+});
+
+test('full link lifecycle: code, restart-required, re-register, pair, persist, restore', async () => {
+  const { factory, sockets } = makeSocketFactory();
+  setSocketFactoryForTests(factory as never);
+  const states: ConnectorState[] = [];
+  const connector = new WhatsAppConnector('ws-e2e', (state) => states.push(state));
+
+  await connector.startPairing('phone', '989123456789');
+  await waitFor('code on screen', () => Boolean(currentState(states).pairingCode));
+  const code = currentState(states).pairingCode;
+  await waitFor('first registration', () => sockets[0].pairingCalls.length === 1);
+
+  // WhatsApp asks the companion to restart the registration connection (515).
+  sockets[0].socket.__emit('connection.update', {
+    connection: 'close',
+    lastDisconnect: { error: new Boom('restart required', { statusCode: DisconnectReason.restartRequired }) },
+  });
+
+  await waitFor('second socket', () => sockets.length >= 2);
+  await waitFor('code re-registered', () => sockets[1].pairingCalls.length === 1);
+  if (sockets[1].pairingCalls[0].custom !== code?.replace(/[^A-Za-z0-9]/g, '')) {
+    throw new Error('the same code must be registered on the restarted connection');
+  }
+  if (currentState(states).pairingCode !== code) {
+    throw new Error('the code on screen must survive the restart');
+  }
+
+  // The user types the code on the phone: WhatsApp records the device, then restarts again.
+  confirmLink(sockets[1]);
+  sockets[1].socket.__emit('connection.update', { isNewLogin: true });
+  sockets[1].socket.__emit('connection.update', {
+    connection: 'close',
+    lastDisconnect: { error: new Boom('restart', { statusCode: DisconnectReason.restartRequired }) },
+  });
+
+  await waitFor('third socket', () => sockets.length >= 3);
+  sockets[2].socket.__emit('connection.update', { connection: 'open' });
+  await waitFor('connected', () => currentState(states).status === 'connected');
+
+  // Credentials are on disk and a fresh connector restores them without pairing again.
+  const saved = JSON.parse(await fs.readFile(credsFileFor('ws-e2e'), 'utf8')) as {
+    registered?: boolean;
+  };
+  if (saved.registered !== true) {
+    throw new Error('the linked session must be persisted as registered');
+  }
+  await connector.shutdown();
+
+  const restored: ConnectorState[] = [];
+  const fresh = new WhatsAppConnector('ws-e2e', (state) => restored.push(state));
+  await fresh.resume();
+  await waitFor('restored socket', () => sockets.length >= 4);
+  if (!sockets[3].meAtCreation) {
+    throw new Error('the restored connection must reuse the registered identity');
+  }
+  sockets[3].socket.__emit('connection.update', { connection: 'open' });
+  await waitFor('restored connected', () => currentState(restored).status === 'connected');
+  await fresh.shutdown();
 });
 
 test('a late close from a replaced socket never wipes a linked session', async () => {

@@ -252,6 +252,22 @@ test('an expired or half-written pairing is not restored', async () => {
     );
     assert.equal(await readPendingPairing(dir), null);
 
+    // Registered: the link already succeeded, so the intent is stale and must not put a code
+    // back on screen after an engine restart.
+    await fs.writeFile(
+      path.join(dir, 'creds.json'),
+      JSON.stringify({
+        registered: true,
+        pairingCode: 'BWK646MA',
+        me: { id: '989123456789@s.whatsapp.net' },
+      })
+    );
+    await fs.writeFile(
+      path.join(dir, 'pairing-intent.json'),
+      JSON.stringify({ mode: 'phone', phone: '989123456789', issuedAt: Date.now() })
+    );
+    assert.equal(await readPendingPairing(dir), null);
+
     // No intent at all (QR pairing, or nothing in flight).
     await fs.rm(path.join(dir, 'pairing-intent.json'), { force: true });
     assert.equal(await readPendingPairing(dir), null);
