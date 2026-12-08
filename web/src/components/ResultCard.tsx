@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   MessageCircle,
+  MessageSquare,
   MessagesSquare,
   Send,
   Share2,
@@ -27,10 +28,23 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
   const platformName =
-    platform === 'telegram' ? 'Telegram' : platform === 'whatsapp' ? 'WhatsApp' : 'Bale';
+    platform === 'telegram'
+      ? 'Telegram'
+      : platform === 'whatsapp'
+        ? 'WhatsApp'
+        : platform === 'bale'
+          ? 'Bale'
+          : 'Rubika';
 
   const PlatformIcon = () => {
-    const Icon = platform === 'telegram' ? Send : platform === 'whatsapp' ? MessageCircle : MessagesSquare;
+    const Icon =
+      platform === 'telegram'
+        ? Send
+        : platform === 'whatsapp'
+          ? MessageCircle
+          : platform === 'bale'
+            ? MessagesSquare
+            : MessageSquare;
     return <Icon size={20} />;
   };
 
@@ -40,7 +54,9 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
       ? `https://t.me/${handle}`
       : platform === 'bale'
         ? `https://ble.ir/${handle}`
-        : undefined;
+        : platform === 'rubika'
+          ? `https://rubika.ir/${handle}`
+          : undefined;
 
   const Handle = ({ handle, iconSize = 13 }: { handle: string; iconSize?: number }) => {
     const url = handleUrl(handle);

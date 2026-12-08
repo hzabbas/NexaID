@@ -7,6 +7,7 @@ import { Header } from './components/Header';
 import { LookupForm } from './components/LookupForm';
 import { PrivacyNoticeDialog } from './components/PrivacyNoticeDialog';
 import { ResultCard } from './components/ResultCard';
+import { RubikaModal } from './components/RubikaModal';
 import { TelegramModal } from './components/TelegramModal';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import {
@@ -15,6 +16,7 @@ import {
   checkEngineHealth,
   disconnectAllConnectors,
   disconnectBale,
+  disconnectRubika,
   disconnectTelegram,
   disconnectWhatsApp,
   runPhoneLookup,
@@ -51,6 +53,12 @@ const INITIAL_STATES: Record<PlatformId, ConnectorState> = {
     updatedAt: '',
     revision: 0,
   },
+  rubika: {
+    platform: 'rubika',
+    status: 'disconnected',
+    updatedAt: '',
+    revision: 0,
+  },
 };
 
 const HEALTH_POLL_MS = 10_000;
@@ -71,6 +79,7 @@ export function App() {
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
   const [baleModalOpen, setBaleModalOpen] = useState(false);
+  const [rubikaModalOpen, setRubikaModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<AvatarPreviewTarget | null>(null);
 
@@ -78,6 +87,7 @@ export function App() {
     'telegram',
     'whatsapp',
     'bale',
+    'rubika',
   ]);
   const [searching, setSearching] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -114,6 +124,9 @@ export function App() {
           ? data.states.whatsapp
           : prev.whatsapp,
         bale: isNewerState(data.states.bale, prev.bale) ? data.states.bale : prev.bale,
+        rubika: isNewerState(data.states.rubika, prev.rubika)
+          ? data.states.rubika
+          : prev.rubika,
       }));
       setHasDefaultTelegramApi(data.serverCapabilities.hasDefaultTelegramApi);
       setEngineOnline(true);
@@ -147,6 +160,9 @@ export function App() {
           ? data.states.whatsapp
           : prev.whatsapp,
         bale: isNewerState(data.states.bale, prev.bale) ? data.states.bale : prev.bale,
+        rubika: isNewerState(data.states.rubika, prev.rubika)
+          ? data.states.rubika
+          : prev.rubika,
       }));
       setEngineOnline(true);
     } catch {
@@ -283,7 +299,9 @@ export function App() {
           ? await disconnectTelegram(workspaceId)
           : platform === 'whatsapp'
             ? await disconnectWhatsApp(workspaceId)
-            : await disconnectBale(workspaceId);
+            : platform === 'bale'
+              ? await disconnectBale(workspaceId)
+              : await disconnectRubika(workspaceId);
       updateConnectorState(state);
       setLiveAnnouncement(`${platform} session disconnected.`);
     } catch (err) {
@@ -299,6 +317,7 @@ export function App() {
       updateConnectorState(nextStates.telegram);
       updateConnectorState(nextStates.whatsapp);
       updateConnectorState(nextStates.bale);
+      updateConnectorState(nextStates.rubika);
       setResultsByPlatform({});
       setActivePhone(null);
       setQueriedPlatforms([]);
@@ -350,7 +369,8 @@ export function App() {
   const hasAnyConnection =
     states.telegram.status === 'connected' ||
     states.whatsapp.status === 'connected' ||
-    states.bale.status === 'connected';
+    states.bale.status === 'connected' ||
+    states.rubika.status === 'connected';
 
   if (bootError) {
     return (
@@ -402,6 +422,7 @@ export function App() {
           onOpenTelegram={() => setTelegramModalOpen(true)}
           onOpenWhatsApp={() => setWhatsappModalOpen(true)}
           onOpenBale={() => setBaleModalOpen(true)}
+          onOpenRubika={() => setRubikaModalOpen(true)}
           onDisconnect={handleDisconnect}
         />
 
@@ -459,6 +480,13 @@ export function App() {
             workspaceId={workspaceId}
             state={states.bale}
             onClose={() => setBaleModalOpen(false)}
+            onStateUpdate={updateConnectorState}
+          />
+          <RubikaModal
+            open={rubikaModalOpen}
+            workspaceId={workspaceId}
+            state={states.rubika}
+            onClose={() => setRubikaModalOpen(false)}
             onStateUpdate={updateConnectorState}
           />
         </>

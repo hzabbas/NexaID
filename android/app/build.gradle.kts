@@ -20,11 +20,11 @@ android {
         applicationId = "com.abbashz.nexaid"
         minSdk = 24
         targetSdk = 35
-        // Must stay above every previously published build (v1.0.16 used code 15) so Android
+        // Must stay above every previously published build (v1.0.17 used code 16) so Android
         // treats this as an update.
         // v1.0.0 shipped as codes 7-9; this build must install over all of them.
-        versionCode = 16
-        versionName = "1.0.17"
+        versionCode = 17
+        versionName = "1.0.18"
 
         externalNativeBuild {
             cmake {

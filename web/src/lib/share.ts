@@ -17,6 +17,7 @@ const PLATFORM_LABEL: Record<LookupProfile['platform'], string> = {
   telegram: 'Telegram',
   whatsapp: 'WhatsApp',
   bale: 'Bale',
+  rubika: 'Rubika',
 };
 
 /** A compact, human-readable summary of everything the lookup found. */
@@ -38,9 +39,11 @@ export function buildProfileShareText(result: LookupProfile): string {
       ? `https://t.me/${handles[0]}`
       : result.platform === 'bale' && handles[0]
         ? `https://ble.ir/${handles[0]}`
-        : result.phone
-          ? `https://wa.me/${result.phone.replace(/\D/g, '')}`
-          : undefined;
+        : result.platform === 'rubika' && handles[0]
+          ? `https://rubika.ir/${handles[0]}`
+          : result.phone
+            ? `https://wa.me/${result.phone.replace(/\D/g, '')}`
+            : undefined;
   if (profileLink) lines.push(profileLink);
 
   if (result.userId) lines.push(`${PLATFORM_LABEL[result.platform]} ID: ${result.userId}`);

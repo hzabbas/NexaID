@@ -16,6 +16,8 @@ export const config = {
   telegramApiHash: process.env.TELEGRAM_API_HASH?.trim() || undefined,
   /** Override for tests, a proxy, or a self-hosted Bale-compatible gateway. */
   baleApiBase: process.env.BALE_API_BASE?.trim() || undefined,
+  /** Rubika data-centre host; override for tests or when Rubika moves a DC. */
+  rubikaApiBase: process.env.RUBIKA_API_BASE?.trim() || undefined,
   sessionStorageDir: path.resolve(
     process.cwd(),
     process.env.SESSION_STORAGE_DIR ?? '.nexaid-sessions'

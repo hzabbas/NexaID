@@ -300,6 +300,11 @@ body {
   color: #34d399;
 }
 
+.platform-badge-icon.rubika {
+  background: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
+}
+
 .platform-badge-icon.whatsapp {
   background: rgba(37, 211, 102, 0.14);
   color: var(--whatsapp-color);

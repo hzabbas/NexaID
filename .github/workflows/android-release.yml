@@ -166,6 +166,11 @@ jobs:
           3. Open NexaID and link Telegram and/or WhatsApp.
 
           ### What is fixed in this build
+          - **Rubika (روبیکا) support.** Link your own Rubika account with your phone number,
+            the login code and, when enabled, your two-step verification password, then look
+            Rubika users up by phone number alongside Telegram, WhatsApp and Bale.
+          - **Encrypted Rubika sessions.** The Rubika auth token and RSA private key are stored
+            with AES-256-GCM; on Android the key is unwrapped from the Android Keystore.
           - **Bale profile pictures are now shown.** The Bale connector previously returned
             only names and ids; it now reads the avatar from the user profile, resolves the
             signed file URL and displays the photo (with the pinch-zoom viewer).

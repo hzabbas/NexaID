@@ -28,7 +28,8 @@ export function LookupForm({
   const hasConnected =
     states.telegram.status === 'connected' ||
     states.whatsapp.status === 'connected' ||
-    states.bale.status === 'connected';
+    states.bale.status === 'connected' ||
+    states.rubika.status === 'connected';
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -48,8 +49,8 @@ export function LookupForm({
         2. Phone Profile Lookup
       </h2>
       <p className="lookup-subtitle">
-        Query public Telegram, WhatsApp and Bale profiles in real time. Tap any photo to enlarge
-        and zoom.
+        Query public Telegram, WhatsApp, Bale and Rubika profiles in real time. Tap any photo to
+        enlarge and zoom.
       </p>
 
       <search>
@@ -165,11 +166,22 @@ export function LookupForm({
               />
               Bale ({states.bale.status === 'connected' ? 'Ready' : 'Offline'})
             </label>
+
+            <label className="platform-pill-toggle">
+              <input
+                type="checkbox"
+                name="platforms"
+                value="rubika"
+                checked={selectedPlatforms.includes('rubika')}
+                onChange={() => onTogglePlatform('rubika')}
+              />
+              Rubika ({states.rubika.status === 'connected' ? 'Ready' : 'Offline'})
+            </label>
           </div>
 
           {!hasConnected && (
             <p className="field-hint" style={{ marginTop: '0.8rem', marginBottom: 0 }}>
-              Connect Telegram, WhatsApp or Bale above to start looking up profiles.
+              Connect Telegram, WhatsApp, Bale or Rubika above to start looking up profiles.
             </p>
           )}
 

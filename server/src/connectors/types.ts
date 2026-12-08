@@ -4,7 +4,7 @@ import type { NormalizedPhone } from '../phone/normalize.js';
  * Supported messenger platforms in NexaID MVP.
  * Designed as an extensible union so additional connectors (e.g., Bale) can be plugged in later.
  */
-export type PlatformId = 'telegram' | 'whatsapp' | 'bale';
+export type PlatformId = 'telegram' | 'whatsapp' | 'bale' | 'rubika';
 
 /**
  * A request a connector refuses without changing anything (for example starting a new pairing

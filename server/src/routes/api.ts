@@ -18,7 +18,7 @@ function readWorkspaceId(req: Request): string | null {
 function getServerCapabilities() {
   return {
     hasDefaultTelegramApi: Boolean(config.telegramApiId && config.telegramApiHash),
-    platforms: ['telegram', 'whatsapp', 'bale'] as PlatformId[],
+    platforms: ['telegram', 'whatsapp', 'bale', 'rubika'] as PlatformId[],
   };
 }
 
@@ -338,6 +338,87 @@ export function createApiRouter(
     res.json({ state: bale.getState() });
   });
 
+  router.post('/connectors/rubika/start-phone', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    try {
+      const rawPhone = String(req.body?.phone ?? '');
+      const defaultCountry = (req.body?.defaultCountry || 'IR') as CountryCode;
+      const normalized = normalizePhoneNumber(rawPhone, defaultCountry);
+      const rubika = await registry.getRubika(workspaceId);
+      const state = await rubika.startPhoneAuth(normalized.e164);
+      res.json({ state });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to start Rubika verification.',
+      });
+    }
+  });
+
+  router.post('/connectors/rubika/verify-code', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    try {
+      const rubika = await registry.getRubika(workspaceId);
+      const state = await rubika.verifyCode(String(req.body?.code ?? ''));
+      res.json({ state });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid Rubika verification code.',
+      });
+    }
+  });
+
+  router.post('/connectors/rubika/verify-password', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    try {
+      const rubika = await registry.getRubika(workspaceId);
+      const state = await rubika.verifyPassword(String(req.body?.password ?? ''));
+      res.json({ state });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid Rubika two-step password.',
+      });
+    }
+  });
+
+  router.post('/connectors/rubika/cancel', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    const rubika = await registry.getRubika(workspaceId);
+    const state = await rubika.cancelAuth();
+    res.json({ state });
+  });
+
+  router.post('/connectors/rubika/disconnect', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    const rubika = await registry.getRubika(workspaceId);
+    await rubika.disconnect();
+    res.json({ state: rubika.getState() });
+  });
+
   router.post('/lookup', async (req: Request, res: Response) => {
     const workspaceId = readWorkspaceId(req);
     if (!workspaceId) {
@@ -359,9 +440,10 @@ export function createApiRouter(
 
     const requestedPlatforms: PlatformId[] = Array.isArray(req.body?.platforms)
       ? req.body.platforms.filter(
-          (p: unknown): p is PlatformId => p === 'telegram' || p === 'whatsapp' || p === 'bale'
+          (p: unknown): p is PlatformId =>
+            p === 'telegram' || p === 'whatsapp' || p === 'bale' || p === 'rubika'
         )
-      : ['telegram', 'whatsapp', 'bale'];
+      : ['telegram', 'whatsapp', 'bale', 'rubika'];
 
     if (requestedPlatforms.length === 0) {
       res.status(400).json({ error: 'Select at least one messenger platform.' });
@@ -374,7 +456,8 @@ export function createApiRouter(
     );
     if (!hasConnectedPlatform) {
       res.status(400).json({
-        error: 'Connect at least one account (Telegram, WhatsApp or Bale) before running a lookup.',
+        error:
+          'Connect at least one account (Telegram, WhatsApp, Bale or Rubika) before running a lookup.',
       });
       return;
     }

@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { withTimeout } from '../lib/async.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
 import type { BaleConnector } from './bale.js';
+import type { RubikaConnector } from './rubika.js';
 import type { TelegramConnector } from './telegram.js';
 import type { WhatsAppConnector } from './whatsapp.js';
 import type { ConnectorState, LookupProfile, PlatformId } from './types.js';
@@ -19,6 +20,7 @@ export interface WorkspaceSession {
   telegram: TelegramConnector | null;
   whatsapp: WhatsAppConnector | null;
   bale: BaleConnector | null;
+  rubika: RubikaConnector | null;
   readonly sockets: Set<WebSocket>;
   lastActiveAt: number;
 }
@@ -72,6 +74,7 @@ export class ConnectorRegistry {
       telegram: null,
       whatsapp: null,
       bale: null,
+      rubika: null,
       sockets: new Set<WebSocket>(),
       lastActiveAt: Date.now(),
     };
@@ -139,6 +142,24 @@ export class ConnectorRegistry {
     return session.bale;
   }
 
+  async getRubika(workspaceId: string): Promise<RubikaConnector> {
+    const session = this.getOrCreateWorkspace(workspaceId);
+    if (!session.rubika) {
+      try {
+        const { RubikaConnector: RubikaConnectorClass } = await import('./rubika.js');
+        session.rubika = new RubikaConnectorClass(workspaceId, (state) =>
+          this.emitToWorkspace(session, { type: 'connector:state', state })
+        );
+      } catch (err) {
+        throw new Error(
+          `Rubika engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      void session.rubika.resume().catch(() => undefined);
+    }
+    return session.rubika;
+  }
+
   attachSocket(workspaceId: string, ws: WebSocket): void {
     const session = this.getOrCreateWorkspace(workspaceId);
     session.sockets.add(ws);
@@ -151,6 +172,7 @@ export class ConnectorRegistry {
     ws.send(JSON.stringify({ type: 'connector:state', state: states.telegram }));
     ws.send(JSON.stringify({ type: 'connector:state', state: states.whatsapp }));
     ws.send(JSON.stringify({ type: 'connector:state', state: states.bale }));
+    ws.send(JSON.stringify({ type: 'connector:state', state: states.rubika }));
   }
 
   getStates(workspaceId: string): Record<PlatformId, ConnectorState> {
@@ -159,6 +181,7 @@ export class ConnectorRegistry {
       telegram: session.telegram ? session.telegram.getState() : defaultState('telegram'),
       whatsapp: session.whatsapp ? session.whatsapp.getState() : defaultState('whatsapp'),
       bale: session.bale ? session.bale.getState() : defaultState('bale'),
+      rubika: session.rubika ? session.rubika.getState() : defaultState('rubika'),
     };
   }
 
@@ -177,7 +200,9 @@ export class ConnectorRegistry {
             ? await this.getTelegram(workspaceId)
             : platform === 'whatsapp'
               ? await this.getWhatsApp(workspaceId)
-              : await this.getBale(workspaceId);
+              : platform === 'bale'
+                ? await this.getBale(workspaceId)
+                : await this.getRubika(workspaceId);
         const result = await withTimeout(
           connector.lookup(phone),
           PLATFORM_LOOKUP_TIMEOUT_MS,
@@ -208,6 +233,7 @@ export class ConnectorRegistry {
     await this.restoreTelegramSession(session);
     await this.restoreWhatsAppSession(session);
     await this.restoreBaleSession(session);
+    await this.restoreRubikaSession(session);
   }
 
   private async restoreTelegramSession(session: WorkspaceSession): Promise<void> {
@@ -277,6 +303,29 @@ export class ConnectorRegistry {
     }
   }
 
+  /** Restores a linked Rubika account from its encrypted session file. */
+  private async restoreRubikaSession(session: WorkspaceSession): Promise<void> {
+    if (session.rubika) {
+      void session.rubika.resume().catch(() => undefined);
+      return;
+    }
+
+    try {
+      await fs.access(
+        path.join(config.sessionStorageDir, session.workspaceId, 'rubika', 'session.enc')
+      );
+    } catch {
+      return;
+    }
+
+    try {
+      const connector = await this.getRubika(session.workspaceId);
+      await connector.resume();
+    } catch {
+      // A failed restore must never break workspace bootstrap
+    }
+  }
+
   async disconnectAll(workspaceId: string): Promise<void> {
     const session = this.workspaces.get(workspaceId);
     if (!session) return;
@@ -284,6 +333,7 @@ export class ConnectorRegistry {
       session.telegram ? session.telegram.disconnect() : Promise.resolve(),
       session.whatsapp ? session.whatsapp.disconnect() : Promise.resolve(),
       session.bale ? session.bale.disconnect() : Promise.resolve(),
+      session.rubika ? session.rubika.disconnect() : Promise.resolve(),
     ]);
   }
 
@@ -298,6 +348,7 @@ export class ConnectorRegistry {
       if (session.telegram) stops.push(session.telegram.shutdown().catch(() => undefined));
       if (session.whatsapp) stops.push(session.whatsapp.shutdown().catch(() => undefined));
       if (session.bale) stops.push(session.bale.shutdown().catch(() => undefined));
+      if (session.rubika) stops.push(session.rubika.shutdown().catch(() => undefined));
     }
     await Promise.all(stops);
     this.workspaces.clear();
@@ -314,7 +365,7 @@ export class ConnectorRegistry {
       if (session.sockets.size > 0) continue;
       if (now - session.lastActiveAt < maxIdleMs) continue;
 
-      const holdsLiveSession = [session.telegram, session.whatsapp, session.bale].some((connector) => {
+      const holdsLiveSession = [session.telegram, session.whatsapp, session.bale, session.rubika].some((connector) => {
         if (!connector) return false;
         const status = connector.getState().status;
         // `pending_*` covers an in-flight link (a code or QR on screen): dropping the workspace
@@ -338,6 +389,7 @@ export class ConnectorRegistry {
           session.telegram ? session.telegram.disconnect() : Promise.resolve(),
           session.whatsapp ? session.whatsapp.disconnect() : Promise.resolve(),
           session.bale ? session.bale.disconnect() : Promise.resolve(),
+          session.rubika ? session.rubika.disconnect() : Promise.resolve(),
         ]);
       } catch {
         // A failed connector teardown must not block the sweep

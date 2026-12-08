@@ -1,4 +1,4 @@
-import { MessageCircle, MessagesSquare, Send, PlugZap, Unplug } from 'lucide-react';
+import { MessageCircle, MessageSquare, MessagesSquare, Send, PlugZap, Unplug } from 'lucide-react';
 import type { ConnectorState, PlatformId } from '../types';
 
 interface ConnectorBarProps {
@@ -6,6 +6,7 @@ interface ConnectorBarProps {
   onOpenTelegram: () => void;
   onOpenWhatsApp: () => void;
   onOpenBale: () => void;
+  onOpenRubika: () => void;
   onDisconnect: (platform: PlatformId) => void;
 }
 
@@ -31,14 +32,17 @@ export function ConnectorBar({
   onOpenTelegram,
   onOpenWhatsApp,
   onOpenBale,
+  onOpenRubika,
   onDisconnect,
 }: ConnectorBarProps) {
   const tg = states.telegram;
   const wa = states.whatsapp;
   const bale = states.bale;
+  const rubika = states.rubika;
   const tgChip = getChipInfo(tg.status);
   const waChip = getChipInfo(wa.status);
   const baleChip = getChipInfo(bale.status);
+  const rubikaChip = getChipInfo(rubika.status);
 
   return (
     <section aria-labelledby="connectors-heading">
@@ -170,6 +174,48 @@ export function ConnectorBar({
                 {bale.status !== 'disconnected' && bale.status !== 'error'
                   ? 'Resume Login'
                   : 'Connect Bale'}
+              </button>
+            )}
+          </div>
+        </article>
+
+        <article className={`connector-card ${rubika.status === 'connected' ? 'is-connected' : ''}`}>
+          <div className="connector-top">
+            <div className="connector-identity">
+              <div className="platform-badge-icon rubika" aria-hidden="true">
+                <MessageSquare size={20} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <h3 className="connector-name">Rubika</h3>
+                <p className="connector-meta">
+                  {rubika.status === 'connected'
+                    ? rubika.accountLabel || rubika.phoneMasked || 'Active Rubika session'
+                    : rubika.message || 'Sign in with your Rubika phone number'}
+                </p>
+              </div>
+            </div>
+            <span className={rubikaChip.className}>
+              <span className="status-dot" aria-hidden="true" />
+              {rubikaChip.label}
+            </span>
+          </div>
+
+          <div>
+            {rubika.status === 'connected' ? (
+              <button
+                type="button"
+                className="btn btn-danger-ghost btn-sm"
+                onClick={() => onDisconnect('rubika')}
+              >
+                <Unplug size={16} aria-hidden="true" />
+                Disconnect Rubika
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenRubika}>
+                <PlugZap size={16} aria-hidden="true" />
+                {rubika.status !== 'disconnected' && rubika.status !== 'error'
+                  ? 'Resume Login'
+                  : 'Connect Rubika'}
               </button>
             )}
           </div>

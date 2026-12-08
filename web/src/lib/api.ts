@@ -294,6 +294,54 @@ export async function disconnectBale(
   return requestJson('/api/connectors/bale/disconnect', { method: 'POST' }, workspaceId);
 }
 
+export async function startRubikaPhoneAuth(
+  workspaceId: string,
+  payload: { phone: string; defaultCountry: string }
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/rubika/start-phone',
+    { method: 'POST', body: JSON.stringify(payload) },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function verifyRubikaCode(
+  workspaceId: string,
+  code: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/rubika/verify-code',
+    { method: 'POST', body: JSON.stringify({ code }) },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function verifyRubikaPassword(
+  workspaceId: string,
+  password: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/rubika/verify-password',
+    { method: 'POST', body: JSON.stringify({ password }) },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function cancelRubikaAuth(
+  workspaceId: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson('/api/connectors/rubika/cancel', { method: 'POST' }, workspaceId);
+}
+
+export async function disconnectRubika(
+  workspaceId: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson('/api/connectors/rubika/disconnect', { method: 'POST' }, workspaceId);
+}
+
 /** Aborts an in-flight pairing without signing out of an account that is already linked. */
 export async function cancelWhatsAppPairing(
   workspaceId: string
