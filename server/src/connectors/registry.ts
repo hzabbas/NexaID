@@ -4,6 +4,7 @@ import type { WebSocket } from 'ws';
 import { config } from '../config.js';
 import { withTimeout } from '../lib/async.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
+import type { BaleConnector } from './bale.js';
 import type { TelegramConnector } from './telegram.js';
 import type { WhatsAppConnector } from './whatsapp.js';
 import type { ConnectorState, LookupProfile, PlatformId } from './types.js';
@@ -17,6 +18,7 @@ export interface WorkspaceSession {
   readonly workspaceId: string;
   telegram: TelegramConnector | null;
   whatsapp: WhatsAppConnector | null;
+  bale: BaleConnector | null;
   readonly sockets: Set<WebSocket>;
   lastActiveAt: number;
 }
@@ -69,6 +71,7 @@ export class ConnectorRegistry {
       workspaceId,
       telegram: null,
       whatsapp: null,
+      bale: null,
       sockets: new Set<WebSocket>(),
       lastActiveAt: Date.now(),
     };
@@ -118,6 +121,24 @@ export class ConnectorRegistry {
     return session.whatsapp;
   }
 
+  async getBale(workspaceId: string): Promise<BaleConnector> {
+    const session = this.getOrCreateWorkspace(workspaceId);
+    if (!session.bale) {
+      try {
+        const { BaleConnector: BaleConnectorClass } = await import('./bale.js');
+        session.bale = new BaleConnectorClass(workspaceId, (state) =>
+          this.emitToWorkspace(session, { type: 'connector:state', state })
+        );
+      } catch (err) {
+        throw new Error(
+          `Bale engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      void session.bale.resume().catch(() => undefined);
+    }
+    return session.bale;
+  }
+
   attachSocket(workspaceId: string, ws: WebSocket): void {
     const session = this.getOrCreateWorkspace(workspaceId);
     session.sockets.add(ws);
@@ -129,6 +150,7 @@ export class ConnectorRegistry {
     const states = this.getStates(workspaceId);
     ws.send(JSON.stringify({ type: 'connector:state', state: states.telegram }));
     ws.send(JSON.stringify({ type: 'connector:state', state: states.whatsapp }));
+    ws.send(JSON.stringify({ type: 'connector:state', state: states.bale }));
   }
 
   getStates(workspaceId: string): Record<PlatformId, ConnectorState> {
@@ -136,6 +158,7 @@ export class ConnectorRegistry {
     return {
       telegram: session.telegram ? session.telegram.getState() : defaultState('telegram'),
       whatsapp: session.whatsapp ? session.whatsapp.getState() : defaultState('whatsapp'),
+      bale: session.bale ? session.bale.getState() : defaultState('bale'),
     };
   }
 
@@ -182,6 +205,7 @@ export class ConnectorRegistry {
   private async restoreSessions(session: WorkspaceSession): Promise<void> {
     await this.restoreTelegramSession(session);
     await this.restoreWhatsAppSession(session);
+    await this.restoreBaleSession(session);
   }
 
   private async restoreTelegramSession(session: WorkspaceSession): Promise<void> {
@@ -230,12 +254,34 @@ export class ConnectorRegistry {
     }
   }
 
+  /** Restores a linked Bale account from its encrypted session file. */
+  private async restoreBaleSession(session: WorkspaceSession): Promise<void> {
+    if (session.bale) {
+      void session.bale.resume().catch(() => undefined);
+      return;
+    }
+
+    try {
+      await fs.access(path.join(config.sessionStorageDir, session.workspaceId, 'bale', 'session.enc'));
+    } catch {
+      return;
+    }
+
+    try {
+      const connector = await this.getBale(session.workspaceId);
+      await connector.resume();
+    } catch {
+      // A failed restore must never break workspace bootstrap
+    }
+  }
+
   async disconnectAll(workspaceId: string): Promise<void> {
     const session = this.workspaces.get(workspaceId);
     if (!session) return;
     await Promise.all([
       session.telegram ? session.telegram.disconnect() : Promise.resolve(),
       session.whatsapp ? session.whatsapp.disconnect() : Promise.resolve(),
+      session.bale ? session.bale.disconnect() : Promise.resolve(),
     ]);
   }
 
@@ -249,6 +295,7 @@ export class ConnectorRegistry {
     for (const session of this.workspaces.values()) {
       if (session.telegram) stops.push(session.telegram.shutdown().catch(() => undefined));
       if (session.whatsapp) stops.push(session.whatsapp.shutdown().catch(() => undefined));
+      if (session.bale) stops.push(session.bale.shutdown().catch(() => undefined));
     }
     await Promise.all(stops);
     this.workspaces.clear();
@@ -265,7 +312,7 @@ export class ConnectorRegistry {
       if (session.sockets.size > 0) continue;
       if (now - session.lastActiveAt < maxIdleMs) continue;
 
-      const holdsLiveSession = [session.telegram, session.whatsapp].some((connector) => {
+      const holdsLiveSession = [session.telegram, session.whatsapp, session.bale].some((connector) => {
         if (!connector) return false;
         const status = connector.getState().status;
         // `pending_*` covers an in-flight link (a code or QR on screen): dropping the workspace
@@ -288,6 +335,7 @@ export class ConnectorRegistry {
         await Promise.all([
           session.telegram ? session.telegram.disconnect() : Promise.resolve(),
           session.whatsapp ? session.whatsapp.disconnect() : Promise.resolve(),
+          session.bale ? session.bale.disconnect() : Promise.resolve(),
         ]);
       } catch {
         // A failed connector teardown must not block the sweep

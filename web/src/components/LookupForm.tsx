@@ -26,7 +26,9 @@ export function LookupForm({
   const phoneInputRef = useRef<HTMLInputElement>(null);
 
   const hasConnected =
-    states.telegram.status === 'connected' || states.whatsapp.status === 'connected';
+    states.telegram.status === 'connected' ||
+    states.whatsapp.status === 'connected' ||
+    states.bale.status === 'connected';
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -46,7 +48,8 @@ export function LookupForm({
         2. Phone Profile Lookup
       </h2>
       <p className="lookup-subtitle">
-        Query public Telegram and WhatsApp profiles in real time. Tap any photo to enlarge and zoom.
+        Query public Telegram, WhatsApp and Bale profiles in real time. Tap any photo to enlarge
+        and zoom.
       </p>
 
       <search>
@@ -151,11 +154,22 @@ export function LookupForm({
               />
               WhatsApp ({states.whatsapp.status === 'connected' ? 'Ready' : 'Offline'})
             </label>
+
+            <label className="platform-pill-toggle">
+              <input
+                type="checkbox"
+                name="platforms"
+                value="bale"
+                checked={selectedPlatforms.includes('bale')}
+                onChange={() => onTogglePlatform('bale')}
+              />
+              Bale ({states.bale.status === 'connected' ? 'Ready' : 'Offline'})
+            </label>
           </div>
 
           {!hasConnected && (
             <p className="field-hint" style={{ marginTop: '0.8rem', marginBottom: 0 }}>
-              Connect Telegram or WhatsApp above to start looking up profiles.
+              Connect Telegram, WhatsApp or Bale above to start looking up profiles.
             </p>
           )}
 

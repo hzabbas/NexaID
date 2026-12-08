@@ -14,6 +14,8 @@ export const config = {
   lookupCooldownMs: Math.max(500, Number(process.env.LOOKUP_COOLDOWN_MS ?? 3000)),
   telegramApiId: process.env.TELEGRAM_API_ID ? Number(process.env.TELEGRAM_API_ID) : undefined,
   telegramApiHash: process.env.TELEGRAM_API_HASH?.trim() || undefined,
+  /** Override for tests, a proxy, or a self-hosted Bale-compatible gateway. */
+  baleApiBase: process.env.BALE_API_BASE?.trim() || undefined,
   sessionStorageDir: path.resolve(
     process.cwd(),
     process.env.SESSION_STORAGE_DIR ?? '.nexaid-sessions'

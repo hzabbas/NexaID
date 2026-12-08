@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { AvatarLightbox, type AvatarPreviewTarget } from './components/AvatarLightbox';
+import { BaleModal } from './components/BaleModal';
 import { ConnectorBar } from './components/ConnectorBar';
 import { Header } from './components/Header';
 import { LookupForm } from './components/LookupForm';
@@ -13,6 +14,7 @@ import {
   buildWebSocketUrl,
   checkEngineHealth,
   disconnectAllConnectors,
+  disconnectBale,
   disconnectTelegram,
   disconnectWhatsApp,
   runPhoneLookup,
@@ -43,6 +45,12 @@ const INITIAL_STATES: Record<PlatformId, ConnectorState> = {
     updatedAt: '',
     revision: 0,
   },
+  bale: {
+    platform: 'bale',
+    status: 'disconnected',
+    updatedAt: '',
+    revision: 0,
+  },
 };
 
 const HEALTH_POLL_MS = 10_000;
@@ -62,10 +70,15 @@ export function App() {
 
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [baleModalOpen, setBaleModalOpen] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<AvatarPreviewTarget | null>(null);
 
-  const [selectedPlatforms, setSelectedPlatforms] = useState<PlatformId[]>(['telegram', 'whatsapp']);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<PlatformId[]>([
+    'telegram',
+    'whatsapp',
+    'bale',
+  ]);
   const [searching, setSearching] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [activePhone, setActivePhone] = useState<NormalizedPhone | null>(null);
@@ -100,6 +113,7 @@ export function App() {
         whatsapp: isNewerState(data.states.whatsapp, prev.whatsapp)
           ? data.states.whatsapp
           : prev.whatsapp,
+        bale: isNewerState(data.states.bale, prev.bale) ? data.states.bale : prev.bale,
       }));
       setHasDefaultTelegramApi(data.serverCapabilities.hasDefaultTelegramApi);
       setEngineOnline(true);
@@ -132,6 +146,7 @@ export function App() {
         whatsapp: isNewerState(data.states.whatsapp, prev.whatsapp)
           ? data.states.whatsapp
           : prev.whatsapp,
+        bale: isNewerState(data.states.bale, prev.bale) ? data.states.bale : prev.bale,
       }));
       setEngineOnline(true);
     } catch {
@@ -266,7 +281,9 @@ export function App() {
       const { state } =
         platform === 'telegram'
           ? await disconnectTelegram(workspaceId)
-          : await disconnectWhatsApp(workspaceId);
+          : platform === 'whatsapp'
+            ? await disconnectWhatsApp(workspaceId)
+            : await disconnectBale(workspaceId);
       updateConnectorState(state);
       setLiveAnnouncement(`${platform} session disconnected.`);
     } catch (err) {
@@ -281,6 +298,7 @@ export function App() {
       const { states: nextStates } = await disconnectAllConnectors(workspaceId);
       updateConnectorState(nextStates.telegram);
       updateConnectorState(nextStates.whatsapp);
+      updateConnectorState(nextStates.bale);
       setResultsByPlatform({});
       setActivePhone(null);
       setQueriedPlatforms([]);
@@ -330,7 +348,9 @@ export function App() {
   };
 
   const hasAnyConnection =
-    states.telegram.status === 'connected' || states.whatsapp.status === 'connected';
+    states.telegram.status === 'connected' ||
+    states.whatsapp.status === 'connected' ||
+    states.bale.status === 'connected';
 
   if (bootError) {
     return (
@@ -381,6 +401,7 @@ export function App() {
           states={states}
           onOpenTelegram={() => setTelegramModalOpen(true)}
           onOpenWhatsApp={() => setWhatsappModalOpen(true)}
+          onOpenBale={() => setBaleModalOpen(true)}
           onDisconnect={handleDisconnect}
         />
 
@@ -431,6 +452,13 @@ export function App() {
             workspaceId={workspaceId}
             state={states.whatsapp}
             onClose={() => setWhatsappModalOpen(false)}
+            onStateUpdate={updateConnectorState}
+          />
+          <BaleModal
+            open={baleModalOpen}
+            workspaceId={workspaceId}
+            state={states.bale}
+            onClose={() => setBaleModalOpen(false)}
             onStateUpdate={updateConnectorState}
           />
         </>

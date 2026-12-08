@@ -103,7 +103,8 @@ Java_com_abbashz_nexaid_NodeRuntime_startNodeNative(
     jstring cacheDir,
     jstring sessionDir,
     jstring webDistDir,
-    jstring logFilePath
+    jstring logFilePath,
+    jstring sessionKey
 ) {
     if (logFilePath) {
         const char* utf = env->GetStringUTFChars(logFilePath, nullptr);
@@ -142,6 +143,8 @@ Java_com_abbashz_nexaid_NodeRuntime_startNodeNative(
     setenv("WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD", "1", 1);
     set_env_jstring(env, "SESSION_STORAGE_DIR", sessionDir);
     set_env_jstring(env, "WEB_DIST_DIR", webDistDir);
+    // Keystore-protected key for encrypting messenger session files at rest.
+    set_env_jstring(env, "BALE_SESSION_KEY", sessionKey);
 
     const jsize count = env->GetArrayLength(arguments);
     std::vector<std::string> arg_strings;

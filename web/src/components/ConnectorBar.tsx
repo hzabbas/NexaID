@@ -1,10 +1,11 @@
-import { MessageCircle, Send, PlugZap, Unplug } from 'lucide-react';
+import { MessageCircle, MessagesSquare, Send, PlugZap, Unplug } from 'lucide-react';
 import type { ConnectorState, PlatformId } from '../types';
 
 interface ConnectorBarProps {
   states: Record<PlatformId, ConnectorState>;
   onOpenTelegram: () => void;
   onOpenWhatsApp: () => void;
+  onOpenBale: () => void;
   onDisconnect: (platform: PlatformId) => void;
 }
 
@@ -29,12 +30,15 @@ export function ConnectorBar({
   states,
   onOpenTelegram,
   onOpenWhatsApp,
+  onOpenBale,
   onDisconnect,
 }: ConnectorBarProps) {
   const tg = states.telegram;
   const wa = states.whatsapp;
+  const bale = states.bale;
   const tgChip = getChipInfo(tg.status);
   const waChip = getChipInfo(wa.status);
+  const baleChip = getChipInfo(bale.status);
 
   return (
     <section aria-labelledby="connectors-heading">
@@ -124,6 +128,48 @@ export function ConnectorBar({
                 {wa.status !== 'disconnected' && wa.status !== 'error'
                   ? 'Resume Linking'
                   : 'Connect WhatsApp'}
+              </button>
+            )}
+          </div>
+        </article>
+
+        <article className={`connector-card ${bale.status === 'connected' ? 'is-connected' : ''}`}>
+          <div className="connector-top">
+            <div className="connector-identity">
+              <div className="platform-badge-icon bale" aria-hidden="true">
+                <MessagesSquare size={20} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <h3 className="connector-name">Bale</h3>
+                <p className="connector-meta">
+                  {bale.status === 'connected'
+                    ? bale.accountLabel || bale.phoneMasked || 'Active Bale session'
+                    : bale.message || 'Sign in with your Bale phone number'}
+                </p>
+              </div>
+            </div>
+            <span className={baleChip.className}>
+              <span className="status-dot" aria-hidden="true" />
+              {baleChip.label}
+            </span>
+          </div>
+
+          <div>
+            {bale.status === 'connected' ? (
+              <button
+                type="button"
+                className="btn btn-danger-ghost btn-sm"
+                onClick={() => onDisconnect('bale')}
+              >
+                <Unplug size={16} aria-hidden="true" />
+                Disconnect Bale
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onOpenBale}>
+                <PlugZap size={16} aria-hidden="true" />
+                {bale.status !== 'disconnected' && bale.status !== 'error'
+                  ? 'Resume Login'
+                  : 'Connect Bale'}
               </button>
             )}
           </div>

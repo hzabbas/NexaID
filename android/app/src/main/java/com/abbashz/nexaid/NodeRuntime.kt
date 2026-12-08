@@ -28,7 +28,8 @@ object NodeRuntime {
         cacheDir: String,
         sessionDir: String,
         webDistDir: String,
-        logFilePath: String
+        logFilePath: String,
+        sessionKey: String?
     ): Int
 
     private fun ensureLibrariesLoaded(): Boolean {
@@ -88,13 +89,22 @@ object NodeRuntime {
                     rotateBootLog(appContext, logFile)
 
                     writeStatus(appContext, "Starting Node.js engine...")
+                    // The Keystore-backed key encrypts messenger session files. If it cannot be
+                    // produced the engine still starts; the Bale connector falls back to its
+                    // local key file and says so in its own storage comments.
+                    val sessionKey = try {
+                        SessionKeyProvider.getOrCreate(appContext)
+                    } catch (_: Exception) {
+                        null
+                    }
                     val exitCode = startNodeNative(
                         arrayOf("node", entryScript.absolutePath),
                         projectDir.absolutePath,
                         appContext.cacheDir.absolutePath,
                         sessionDir.absolutePath,
                         webDistDir.absolutePath,
-                        logFile.absolutePath
+                        logFile.absolutePath,
+                        sessionKey
                     )
                     val msg = "Node runtime exited with code $exitCode"
                     lastError = msg
@@ -186,8 +196,9 @@ object NodeRuntime {
         val entryFile = File(targetRoot, "main.cjs")
         val tgChunk = File(targetRoot, "connector-telegram.cjs")
         val waChunk = File(targetRoot, "connector-whatsapp.cjs")
+        val baleChunk = File(targetRoot, "connector-bale.cjs")
 
-        if (entryFile.exists() && tgChunk.exists() && waChunk.exists() && stampFile.exists()) {
+        if (entryFile.exists() && tgChunk.exists() && waChunk.exists() && baleChunk.exists() && stampFile.exists()) {
             val installedStamp = stampFile.readText().trim()
             if (installedStamp == expectedStamp) {
                 return

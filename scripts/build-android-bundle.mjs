@@ -63,6 +63,12 @@ const splitConnectorsPlugin = {
       }
       return undefined;
     });
+    build.onResolve({ filter: /^\.\/bale\.js$/ }, (args) => {
+      if (args.importer.endsWith('registry.ts')) {
+        return { path: './connector-bale.cjs', external: true };
+      }
+      return undefined;
+    });
   },
 };
 
@@ -151,6 +157,23 @@ await esbuild.build({
   ...diagOptions,
 });
 
+console.log('[NexaID] Bundling Bale connector chunk...');
+await esbuild.build({
+  entryPoints: [path.resolve(rootDir, 'server/src/connectors/bale.ts')],
+  bundle: true,
+  platform: 'node',
+  target: 'node18',
+  format: 'cjs',
+  minify: true,
+  banner: { js: androidBanner },
+  outfile: path.join(androidAssetsDir, 'connector-bale.cjs'),
+  external: ['sharp'],
+  alias: sharedAlias,
+  plugins: [noIcuPathToRegexpPlugin],
+  logLevel: 'info',
+  ...diagOptions,
+});
+
 // Tiny entry loader. The app starts main.cjs; it requires the real bundle and, if that throws while
 // compiling or running its top level (e.g. a SyntaxError that the engine rejects), appends the
 // stack synchronously to the boot log the app shows on its failure screen, then exits 1. Plain
@@ -211,7 +234,7 @@ console.log('[NexaID] No Unicode property escapes in Android .cjs chunks.');
 // that the shim is active and decodes the way wasm-bindgen expects.
 const noIcuCheck = `
 const assert = require('assert');
-for (const chunk of ['connector-whatsapp.cjs', 'connector-telegram.cjs']) {
+for (const chunk of ['connector-whatsapp.cjs', 'connector-telegram.cjs', 'connector-bale.cjs']) {
   require(require('path').join(process.argv[1], chunk));
 }
 assert.ok(globalThis.__nexaidNoIcuShim && globalThis.__nexaidNoIcuShim.installed, 'no-ICU TextDecoder shim not installed');
@@ -276,7 +299,7 @@ console.log(`[NexaID] Bundle version: ${bundleVersion}`);
 // A content hash lets the Android shell detect a changed bundle even when the version
 // number stays the same, so in-place app updates never keep stale JavaScript.
 const hash = crypto.createHash('sha256');
-for (const file of ['main.cjs', 'connector-telegram.cjs', 'connector-whatsapp.cjs']) {
+for (const file of ['main.cjs', 'connector-telegram.cjs', 'connector-whatsapp.cjs', 'connector-bale.cjs']) {
   hash.update(fs.readFileSync(path.join(androidAssetsDir, file)));
 }
 hash.update(fs.readFileSync(path.join(webDistDest, 'index.html')));

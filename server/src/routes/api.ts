@@ -18,7 +18,7 @@ function readWorkspaceId(req: Request): string | null {
 function getServerCapabilities() {
   return {
     hasDefaultTelegramApi: Boolean(config.telegramApiId && config.telegramApiHash),
-    platforms: ['telegram', 'whatsapp'] as PlatformId[],
+    platforms: ['telegram', 'whatsapp', 'bale'] as PlatformId[],
   };
 }
 
@@ -257,6 +257,87 @@ export function createApiRouter(
     res.json({ state: wa.getState() });
   });
 
+  router.post('/connectors/bale/start-phone', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    try {
+      const rawPhone = String(req.body?.phone ?? '');
+      const defaultCountry = (req.body?.defaultCountry || 'IR') as CountryCode;
+      const normalized = normalizePhoneNumber(rawPhone, defaultCountry);
+      const bale = await registry.getBale(workspaceId);
+      const state = await bale.startPhoneAuth(normalized.e164);
+      res.json({ state });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to start Bale verification.',
+      });
+    }
+  });
+
+  router.post('/connectors/bale/verify-code', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    try {
+      const bale = await registry.getBale(workspaceId);
+      const state = await bale.verifyCode(String(req.body?.code ?? ''));
+      res.json({ state });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid Bale verification code.',
+      });
+    }
+  });
+
+  router.post('/connectors/bale/verify-password', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    try {
+      const bale = await registry.getBale(workspaceId);
+      const state = await bale.verifyPassword(String(req.body?.password ?? ''));
+      res.json({ state });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid Bale 2FA password.',
+      });
+    }
+  });
+
+  router.post('/connectors/bale/cancel', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    const bale = await registry.getBale(workspaceId);
+    const state = await bale.cancelAuth();
+    res.json({ state });
+  });
+
+  router.post('/connectors/bale/disconnect', async (req: Request, res: Response) => {
+    const workspaceId = readWorkspaceId(req);
+    if (!workspaceId) {
+      res.status(400).json({ error: 'Valid x-workspace-id header is required.' });
+      return;
+    }
+
+    const bale = await registry.getBale(workspaceId);
+    await bale.disconnect();
+    res.json({ state: bale.getState() });
+  });
+
   router.post('/lookup', async (req: Request, res: Response) => {
     const workspaceId = readWorkspaceId(req);
     if (!workspaceId) {
@@ -277,8 +358,10 @@ export function createApiRouter(
     }
 
     const requestedPlatforms: PlatformId[] = Array.isArray(req.body?.platforms)
-      ? req.body.platforms.filter((p: unknown): p is PlatformId => p === 'telegram' || p === 'whatsapp')
-      : ['telegram', 'whatsapp'];
+      ? req.body.platforms.filter(
+          (p: unknown): p is PlatformId => p === 'telegram' || p === 'whatsapp' || p === 'bale'
+        )
+      : ['telegram', 'whatsapp', 'bale'];
 
     if (requestedPlatforms.length === 0) {
       res.status(400).json({ error: 'Select at least one messenger platform.' });
@@ -291,7 +374,7 @@ export function createApiRouter(
     );
     if (!hasConnectedPlatform) {
       res.status(400).json({
-        error: 'Connect at least one account (Telegram or WhatsApp) before running a lookup.',
+        error: 'Connect at least one account (Telegram, WhatsApp or Bale) before running a lookup.',
       });
       return;
     }

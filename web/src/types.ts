@@ -1,4 +1,4 @@
-export type PlatformId = 'telegram' | 'whatsapp';
+export type PlatformId = 'telegram' | 'whatsapp' | 'bale';
 
 export type ConnectorStatus =
   | 'disconnected'

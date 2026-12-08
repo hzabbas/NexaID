@@ -16,6 +16,7 @@ declare global {
 const PLATFORM_LABEL: Record<LookupProfile['platform'], string> = {
   telegram: 'Telegram',
   whatsapp: 'WhatsApp',
+  bale: 'Bale',
 };
 
 /** A compact, human-readable summary of everything the lookup found. */
@@ -35,9 +36,11 @@ export function buildProfileShareText(result: LookupProfile): string {
   const profileLink =
     result.platform === 'telegram' && handles[0]
       ? `https://t.me/${handles[0]}`
-      : result.phone
-        ? `https://wa.me/${result.phone.replace(/\D/g, '')}`
-        : undefined;
+      : result.platform === 'bale' && handles[0]
+        ? `https://ble.ir/${handles[0]}`
+        : result.phone
+          ? `https://wa.me/${result.phone.replace(/\D/g, '')}`
+          : undefined;
   if (profileLink) lines.push(profileLink);
 
   if (result.userId) lines.push(`${PLATFORM_LABEL[result.platform]} ID: ${result.userId}`);

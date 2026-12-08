@@ -20,6 +20,7 @@ The app embeds `nodejs-mobile` (`libnode.so`) and bundles the Express + WebSocke
 - **User-owned authentication**
   - **Telegram:** MTProto login via phone + OTP (+ optional 2FA cloud password) or QR code.
   - **WhatsApp:** Multi-device linking with **either a phone number + 8-digit code** (no second screen required — the right choice on a phone) **or a QR code**.
+  - **Bale:** phone + login code (+ optional two-step password), with the session token encrypted at rest (Android Keystore-backed key on the APK).
 - **Real-time lookup & streaming:** queries the connected platforms in parallel and streams profile cards over WebSocket.
 - **Full profiles, not just the latest photo:** Telegram's whole profile-photo gallery is fetched alongside every public handle, birthday, common-chat count and status WhatsApp/Telegram expose.
 - **Pinch-to-zoom photo viewer:** zoom and pan with touch gestures, swipe between photos, download to the device, or share photos and profile summaries through the system share sheet.
@@ -35,7 +36,7 @@ NexaID/
 ├── .env.example                  # Server environment template
 ├── server/                       # Express + WebSocket TypeScript backend
 │   ├── src/
-│   │   ├── connectors/           # Telegram (GramJS), WhatsApp (Baileys), registry
+│   │   ├── connectors/           # Telegram (GramJS), WhatsApp (Baileys), Bale, registry
 │   │   ├── phone/                # E.164 normalization (libphonenumber-js)
 │   │   ├── routes/               # REST endpoints
 │   │   └── security/             # Workspace validation, rate limiter
@@ -98,6 +99,7 @@ The web version is designed to run on any Node.js host (Render, Fly.io, Railway,
 
 - Telegram MTProto session files (`telegram/session.json`)
 - WhatsApp Baileys Multi-Device auth state (`whatsapp/creds.json` + key files)
+- Encrypted Bale session (`bale/session.enc`, AES-256-GCM)
 - A cached WhatsApp Web protocol version (`wa-version.json`)
 
 **Important:** The free Render tier (and many other PaaS free tiers) does **not** provide persistent disk storage. Every deploy or restart starts with a fresh filesystem, so:

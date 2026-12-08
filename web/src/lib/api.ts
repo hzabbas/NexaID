@@ -237,6 +237,63 @@ export async function disconnectWhatsApp(
   return requestJson('/api/connectors/whatsapp/disconnect', { method: 'POST' }, workspaceId);
 }
 
+export async function startBalePhoneAuth(
+  workspaceId: string,
+  payload: { phone: string; defaultCountry: string }
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/bale/start-phone',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function verifyBaleCode(
+  workspaceId: string,
+  code: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/bale/verify-code',
+    {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function verifyBalePassword(
+  workspaceId: string,
+  password: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson(
+    '/api/connectors/bale/verify-password',
+    {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    },
+    workspaceId,
+    PAIRING_TIMEOUT_MS
+  );
+}
+
+export async function cancelBaleAuth(
+  workspaceId: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson('/api/connectors/bale/cancel', { method: 'POST' }, workspaceId);
+}
+
+export async function disconnectBale(
+  workspaceId: string
+): Promise<{ state: ConnectorState }> {
+  return requestJson('/api/connectors/bale/disconnect', { method: 'POST' }, workspaceId);
+}
+
 /** Aborts an in-flight pairing without signing out of an account that is already linked. */
 export async function cancelWhatsAppPairing(
   workspaceId: string

@@ -4,6 +4,7 @@ import {
   Copy,
   ExternalLink,
   MessageCircle,
+  MessagesSquare,
   Send,
   Share2,
   ShieldAlert,
@@ -25,7 +26,33 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
-  const platformName = platform === 'telegram' ? 'Telegram' : 'WhatsApp';
+  const platformName =
+    platform === 'telegram' ? 'Telegram' : platform === 'whatsapp' ? 'WhatsApp' : 'Bale';
+
+  const PlatformIcon = () => {
+    const Icon = platform === 'telegram' ? Send : platform === 'whatsapp' ? MessageCircle : MessagesSquare;
+    return <Icon size={20} />;
+  };
+
+  /** Public profile URL for a handle, when the platform has one. */
+  const handleUrl = (handle: string): string | undefined =>
+    platform === 'telegram'
+      ? `https://t.me/${handle}`
+      : platform === 'bale'
+        ? `https://ble.ir/${handle}`
+        : undefined;
+
+  const Handle = ({ handle, iconSize = 13 }: { handle: string; iconSize?: number }) => {
+    const url = handleUrl(handle);
+    return url ? (
+      <a href={url} target="_blank" rel="noreferrer" className="profile-handle">
+        @{handle}
+        <ExternalLink size={iconSize} aria-hidden="true" />
+      </a>
+    ) : (
+      <span className="profile-handle">@{handle}</span>
+    );
+  };
 
   useEffect(() => {
     if (!shareFeedback) return;
@@ -49,7 +76,7 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
         <div className="result-card-head">
           <div className="connector-identity">
             <div className={`platform-badge-icon ${platform}`} aria-hidden="true">
-              {platform === 'telegram' ? <Send size={20} /> : <MessageCircle size={20} />}
+              <PlatformIcon />
             </div>
             <strong>{platformName}</strong>
           </div>
@@ -105,7 +132,7 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
       <div className="result-card-head">
         <div className="connector-identity">
           <div className={`platform-badge-icon ${platform}`} aria-hidden="true">
-            {platform === 'telegram' ? <Send size={20} /> : <MessageCircle size={20} />}
+            <PlatformIcon />
           </div>
           <strong>{platformName}</strong>
         </div>
@@ -150,41 +177,13 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
             <div style={{ minWidth: 0 }}>
               <h3 className="profile-name">{result.displayName || 'Unnamed Account'}</h3>
 
-              {primaryHandle &&
-                (platform === 'telegram' ? (
-                  <a
-                    href={`https://t.me/${primaryHandle}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="profile-handle"
-                  >
-                    @{primaryHandle}
-                    <ExternalLink size={13} aria-hidden="true" />
-                  </a>
-                ) : (
-                  <span className="profile-handle">@{primaryHandle}</span>
-                ))}
+              {primaryHandle && <Handle handle={primaryHandle} />}
 
               {extraHandles.length > 0 && (
                 <div className="profile-handles-extra">
-                  {extraHandles.map((handle) =>
-                    platform === 'telegram' ? (
-                      <a
-                        key={handle}
-                        href={`https://t.me/${handle}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="profile-handle"
-                      >
-                        @{handle}
-                        <ExternalLink size={12} aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span key={handle} className="profile-handle">
-                        @{handle}
-                      </span>
-                    )
-                  )}
+                  {extraHandles.map((handle) => (
+                    <Handle key={handle} handle={handle} iconSize={12} />
+                  ))}
                 </div>
               )}
 

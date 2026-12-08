@@ -275,7 +275,12 @@ export function AvatarLightbox({ target, onClose }: AvatarLightboxProps) {
     }
   };
 
-  const platformLabel = target?.platform === 'telegram' ? 'Telegram' : 'WhatsApp';
+  const platformLabel =
+    target?.platform === 'telegram'
+      ? 'Telegram'
+      : target?.platform === 'whatsapp'
+        ? 'WhatsApp'
+        : 'Bale';
   const fileName = current?.fileName || `nexaid-${target?.platform ?? 'profile'}-${index + 1}.jpg`;
 
   const handleDownload = () => {

@@ -295,6 +295,11 @@ body {
   color: var(--telegram-color);
 }
 
+.platform-badge-icon.bale {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
 .platform-badge-icon.whatsapp {
   background: rgba(37, 211, 102, 0.14);
   color: var(--whatsapp-color);
