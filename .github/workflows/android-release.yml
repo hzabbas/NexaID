@@ -166,6 +166,9 @@ jobs:
           3. Open NexaID and link Telegram and/or WhatsApp.
 
           ### What is fixed in this build
+          - **Bale results now appear.** A routing bug sent every non-Telegram lookup to
+            WhatsApp, so Bale was queried nowhere and its result card never showed up. Each
+            platform now goes to its own connector.
           - **Bale (بله) support.** Link your own Bale account with your phone number, the login
             code and, when enabled, your two-step verification password - then look Bale users up
             by phone number alongside Telegram and WhatsApp.

@@ -115,6 +115,45 @@ test('ConnectorRegistry sweeps workspaces that have been idle', async () => {
   assert.equal(await registry.sweepIdleWorkspaces(Date.now(), 60 * 60 * 1000), 0);
 });
 
+test('ConnectorRegistry routes each lookup platform to its own connector', async () => {
+  const { ConnectorRegistry } = await import('../src/connectors/registry.js');
+  const registry = new ConnectorRegistry();
+  const workspaceId = createWorkspaceId();
+  const session = registry.getOrCreateWorkspace(workspaceId);
+  const calls: string[] = [];
+
+  const fake = (platform: 'telegram' | 'whatsapp' | 'bale') => ({
+    platform,
+    getState: () => ({
+      platform,
+      status: 'connected' as const,
+      updatedAt: new Date().toISOString(),
+      revision: 1,
+    }),
+    lookup: async () => {
+      calls.push(platform);
+      return {
+        platform,
+        found: true,
+        status: 'found' as const,
+        fetchedAt: new Date().toISOString(),
+      };
+    },
+    disconnect: async () => undefined,
+  });
+
+  session.telegram = fake('telegram') as never;
+  session.whatsapp = fake('whatsapp') as never;
+  session.bale = fake('bale') as never;
+
+  const phone = normalizePhoneNumber('+989123456789');
+  await registry.lookupAll(workspaceId, phone, 'lookup-routing', ['telegram', 'whatsapp', 'bale']);
+
+  // Regression: every non-Telegram platform used to be routed to WhatsApp, so a Bale
+  // lookup ran against WhatsApp and no Bale result was ever produced.
+  assert.deepEqual([...calls].sort(), ['bale', 'telegram', 'whatsapp']);
+});
+
 test('ConnectorRegistry never drops a workspace that still holds a live session', async () => {
   const { ConnectorRegistry } = await import('../src/connectors/registry.js');
   const registry = new ConnectorRegistry();

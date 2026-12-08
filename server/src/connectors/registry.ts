@@ -175,7 +175,9 @@ export class ConnectorRegistry {
         const connector =
           platform === 'telegram'
             ? await this.getTelegram(workspaceId)
-            : await this.getWhatsApp(workspaceId);
+            : platform === 'whatsapp'
+              ? await this.getWhatsApp(workspaceId)
+              : await this.getBale(workspaceId);
         const result = await withTimeout(
           connector.lookup(phone),
           PLATFORM_LOOKUP_TIMEOUT_MS,
