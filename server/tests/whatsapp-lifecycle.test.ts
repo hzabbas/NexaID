@@ -24,6 +24,7 @@ import path from 'node:path';
 import { test, before, after } from 'node:test';
 import { Boom } from '@hapi/boom';
 import { DisconnectReason } from '@whiskeysockets/baileys';
+import { normalizePhoneNumber } from '../src/phone/normalize.js';
 
 process.env.SESSION_STORAGE_DIR = fsSync.mkdtempSync(path.join(os.tmpdir(), 'nexaid-wa-lifecycle-'));
 
@@ -43,6 +44,10 @@ interface FakeSocket {
   requestPairingCode: (phone: string, custom?: string) => Promise<string>;
   logout: () => Promise<void>;
   end: () => void;
+  onWhatsApp: (phone: string) => Promise<Array<{ exists: boolean; jid: string }> | undefined>;
+  profilePictureUrl: (jid: string, type?: string) => Promise<string | undefined>;
+  fetchStatus: (jid: string) => Promise<Array<Record<string, unknown>> | undefined>;
+  getBusinessProfile: (jid: string) => Promise<Record<string, unknown> | undefined>;
 }
 
 interface RecordedSocket {
@@ -102,6 +107,17 @@ function makeSocketFactory(options: { emitHandshake?: boolean } = {}) {
       end: () => {
         record.calls.push('end');
       },
+      onWhatsApp: async (phone) => [{ exists: true, jid: `${phone}@s.whatsapp.net` }],
+      profilePictureUrl: async () => undefined,
+      fetchStatus: async () => [
+        { status: { status: 'Scripted about', setAt: new Date('2026-01-02T03:04:05Z') } },
+      ],
+      getBusinessProfile: async () => ({
+        description: 'Scripted business',
+        category: 'Retail',
+        website: ['https://example.test'],
+        address: 'Somewhere',
+      }),
     };
     record.socket = socket;
     sockets.push(record);
@@ -300,6 +316,48 @@ test('full link lifecycle: code, restart-required, re-register, pair, persist, r
   sockets[3].socket.__emit('connection.update', { connection: 'open' });
   await waitFor('restored connected', () => currentState(restored).status === 'connected');
   await fresh.shutdown();
+});
+
+test('a WhatsApp lookup reports the about timestamp as a detail, not as last seen', async () => {
+  const { factory, sockets } = makeSocketFactory();
+  setSocketFactoryForTests(factory as never);
+  const workspaceId = 'ws-wa-lookup';
+  const dir = path.join(config.sessionStorageDir, workspaceId, 'whatsapp');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(
+    path.join(dir, 'creds.json'),
+    JSON.stringify({ registered: true, me: { id: '989123456789@s.whatsapp.net' } })
+  );
+
+  const states: ConnectorState[] = [];
+  const connector = new WhatsAppConnector(workspaceId, (state) => states.push(state));
+  await connector.resume();
+  await waitFor('socket', () => sockets.length >= 1);
+  sockets[0].socket.__emit('connection.update', { connection: 'open' });
+  await waitFor('connected', () => currentState(states).status === 'connected');
+  sockets[0].socket.__emit('contacts.upsert', [
+    { id: '989123456789@s.whatsapp.net', notify: 'Alice' },
+  ]);
+
+  const result = await connector.lookup(normalizePhoneNumber('+989123456789'));
+  if (!result.found || result.displayName !== 'Alice') {
+    throw new Error(`expected Alice to be found; got ${JSON.stringify(result)}`);
+  }
+  // WhatsApp exposes no last-seen time to a linked device; the about timestamp is separate.
+  if (result.lastSeen !== undefined) {
+    throw new Error('the about timestamp must not be reported as last seen');
+  }
+  if (!(result.extraDetails ?? []).some((detail) => detail.label === 'About updated')) {
+    throw new Error('the about timestamp must be reported as an extra detail');
+  }
+  if (result.businessDetails?.category !== 'Retail') {
+    throw new Error('business details must be included in the result');
+  }
+  if (result.bio !== 'Scripted about') {
+    throw new Error('the about text must be the bio');
+  }
+
+  await connector.shutdown();
 });
 
 test('a late close from a replaced socket never wipes a linked session', async () => {

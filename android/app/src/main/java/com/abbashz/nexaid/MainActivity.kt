@@ -7,6 +7,7 @@ import android.app.ApplicationExitInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -15,11 +16,15 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -36,6 +41,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import java.io.File
 import java.net.HttpURLConnection
@@ -202,6 +208,10 @@ class MainActivity : AppCompatActivity() {
             userAgentString = "$userAgentString NexaIDAndroid/${appVersionName()}"
         }
 
+        // Only local content is ever loaded in this WebView (external links are handed to the
+        // system browser), so the bridge is not reachable from arbitrary web pages.
+        wv.addJavascriptInterface(AndroidBridge(), "NexaIDAndroid")
+
         wv.webChromeClient = WebChromeClient()
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -253,6 +263,127 @@ class MainActivity : AppCompatActivity() {
                 waitForEmbeddedServer()
                 return true
             }
+        }
+    }
+
+    /**
+     * Small JS bridge used by the web UI for the actions a WebView cannot do on its own:
+     * opening the system share sheet and saving images to Downloads.
+     */
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun shareText(title: String, text: String) {
+            runOnUiThread {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                startActivity(Intent.createChooser(intent, "Share profile"))
+            }
+        }
+
+        @JavascriptInterface
+        fun shareImage(fileName: String, dataUrl: String) {
+            val file = writeSharedImage(fileName, dataUrl) ?: return
+            runOnUiThread {
+                try {
+                    val uri = FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "$packageName.fileprovider",
+                        file
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/*"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Share photo"))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "Could not share the image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveImage(fileName: String, dataUrl: String) {
+            val message = saveImageToDownloads(fileName, dataUrl) ?: "Could not save the image"
+            runOnUiThread { Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show() }
+        }
+    }
+
+    private fun decodeDataUrl(dataUrl: String): Pair<String, ByteArray>? {
+        val comma = dataUrl.indexOf(',')
+        if (comma <= 0) return null
+        val meta = dataUrl.substring(0, comma)
+        if (!meta.contains(";base64")) return null
+        val mime = meta.removePrefix("data:").substringBefore(';').ifBlank { "image/jpeg" }
+        val bytes = try {
+            Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT)
+        } catch (_: Exception) {
+            return null
+        }
+        return mime to bytes
+    }
+
+    private fun imageExtension(mime: String): String = when (mime.lowercase(Locale.US)) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        else -> "jpg"
+    }
+
+    private fun safeFileName(fileName: String, mime: String): String {
+        val cleaned = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+        val base = cleaned.ifBlank { "nexaid-profile" }
+        return if (base.contains('.')) base else "$base.${imageExtension(mime)}"
+    }
+
+    private fun writeSharedImage(fileName: String, dataUrl: String): File? {
+        val (mime, bytes) = decodeDataUrl(dataUrl) ?: return null
+        return try {
+            val dir = File(cacheDir, "shared").apply { mkdirs() }
+            File(dir, safeFileName(fileName, mime)).apply { writeBytes(bytes) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Saves to the public Downloads collection on Android 10+, app storage below that. */
+    private fun saveImageToDownloads(fileName: String, dataUrl: String): String? {
+        val (mime, bytes) = decodeDataUrl(dataUrl) ?: return null
+        val name = safeFileName(fileName, mime)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_DOWNLOADS}/NexaID"
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    values
+                ) ?: return null
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                "Saved to Downloads/NexaID/$name"
+            } else {
+                val dir = File(
+                    getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir,
+                    "NexaID"
+                ).apply { mkdirs() }
+                val file = File(dir, name)
+                file.writeBytes(bytes)
+                "Saved to ${file.absolutePath}"
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

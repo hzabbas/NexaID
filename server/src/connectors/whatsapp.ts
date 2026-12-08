@@ -1308,6 +1308,14 @@ export class WhatsAppConnector implements ProviderConnector {
         cachedContact?.name ||
         phone.international;
 
+      // WhatsApp does not expose a last-seen time to linked devices. `fetchStatus` returns the
+      // about text and when it was changed, so that timestamp is reported as its own detail
+      // instead of being mislabelled as activity.
+      const extraDetails: Array<{ label: string; value: string }> = [];
+      if (about.statusUpdatedAt) {
+        extraDetails.push({ label: 'About updated', value: about.statusUpdatedAt });
+      }
+
       return {
         platform: 'whatsapp',
         found: true,
@@ -1316,11 +1324,12 @@ export class WhatsAppConnector implements ProviderConnector {
         userId: jid,
         bio: about.bio ?? business?.description,
         avatarDataUrl,
+        avatarDataUrls: avatarDataUrl ? [avatarDataUrl] : undefined,
         phone: phone.e164,
-        lastSeen: about.statusUpdatedAt,
         isBusiness: Boolean(business),
         isVerified: Boolean(cachedContact?.verifiedName),
         businessDetails: business,
+        extraDetails: extraDetails.length ? extraDetails : undefined,
         note:
           !cachedContact?.notify && !cachedContact?.verifiedName
             ? 'WhatsApp only exposes display names for saved contacts or Business accounts.'
@@ -1389,7 +1398,7 @@ export class WhatsAppConnector implements ProviderConnector {
         bio: status.status,
         statusUpdatedAt:
           status.setAt instanceof Date && status.setAt.getTime() > 0
-            ? `About updated ${status.setAt.toLocaleDateString()}`
+            ? status.setAt.toLocaleString()
             : undefined,
       };
     } catch {

@@ -166,6 +166,18 @@ jobs:
           3. Open NexaID and link Telegram and/or WhatsApp.
 
           ### What is fixed in this build
+          - **Real profile names.** Telegram results no longer show the temporary "NexaID Lookup"
+            contact label used during the lookup; the account's own name, handles and details are
+            used instead.
+          - **Every available profile photo.** Telegram's full profile-photo gallery is fetched
+            (not just the latest picture) and shown in a viewer with thumbnails.
+          - **Pinch-to-zoom photo viewer.** Zoom with two fingers (or the mouse wheel), pan when
+            zoomed, double-tap to reset, and swipe between photos. The old +/- buttons are gone.
+          - **Download and share.** Profile photos can be saved to Downloads or shared through
+            the Android share sheet; profile summaries can be shared to Telegram, WhatsApp and
+            any other installed app.
+          - **Richer details.** All public Telegram usernames, birthday, common chats, and
+            WhatsApp about/business metadata are displayed when available.
           - **WhatsApp no longer answers "Couldn't link device".** The 8-digit code is a *local*
             secret: Baileys registers it with WhatsApp in the same handshake that creates the
             pending device. WhatsApp always restarts that connection once, and on the reconnect

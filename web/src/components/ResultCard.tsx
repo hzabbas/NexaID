@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
   ExternalLink,
   MessageCircle,
   Send,
+  Share2,
   ShieldAlert,
   UserX,
   ZoomIn,
 } from 'lucide-react';
 import type { LookupProfile, PlatformId } from '../types';
+import { imageFileName, shareProfile } from '../lib/share';
 import type { AvatarPreviewTarget } from './AvatarLightbox';
 
 interface ResultCardProps {
@@ -21,8 +23,15 @@ interface ResultCardProps {
 
 export function ResultCard({ platform, loading, result, onInspectAvatar }: ResultCardProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
   const platformName = platform === 'telegram' ? 'Telegram' : 'WhatsApp';
+
+  useEffect(() => {
+    if (!shareFeedback) return;
+    const timer = window.setTimeout(() => setShareFeedback(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [shareFeedback]);
 
   const copyValue = async (key: string, value: string) => {
     try {
@@ -58,6 +67,38 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
   }
 
   const initial = (result.displayName || platformName).slice(0, 1).toUpperCase();
+  const imageSources = result.avatarDataUrls?.length
+    ? result.avatarDataUrls
+    : result.avatarDataUrl
+      ? [result.avatarDataUrl]
+      : [];
+  const handles = result.usernames?.length
+    ? result.usernames
+    : result.username
+      ? [result.username]
+      : [];
+  const primaryHandle = handles[0];
+  const extraHandles = handles.slice(1);
+
+  const inspectAvatar = () => {
+    if (imageSources.length === 0) return;
+    onInspectAvatar?.({
+      title: result.displayName || `${platformName} User`,
+      platform,
+      images: imageSources.map((src, index) => ({
+        src,
+        label: imageSources.length > 1 ? `Profile photo ${index + 1}` : 'Profile photo',
+        fileName: imageFileName(result, index, imageSources.length),
+      })),
+    });
+  };
+
+  const handleShare = async () => {
+    const outcome = await shareProfile(result);
+    setShareFeedback(
+      outcome === 'shared' ? 'Shared' : outcome === 'copied' ? 'Copied to clipboard' : 'Could not share'
+    );
+  };
 
   return (
     <article className="glass-panel result-card">
@@ -83,27 +124,21 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
       {result.found ? (
         <>
           <div className="result-profile-hero">
-            {result.avatarDataUrl ? (
+            {imageSources.length > 0 ? (
               <button
                 type="button"
                 className="avatar-trigger"
-                aria-label={`View full-size ${platformName} profile photo for ${result.displayName || 'user'}`}
-                title="Click to enlarge & zoom"
-                onClick={() =>
-                  onInspectAvatar?.({
-                    src: result.avatarDataUrl!,
-                    title: result.displayName || `${platformName} User`,
-                    platform,
-                  })
-                }
+                aria-label={`View ${imageSources.length > 1 ? `all ${imageSources.length} ` : ''}${platformName} profile photos for ${result.displayName || 'user'}`}
+                title="Open photo viewer"
+                onClick={inspectAvatar}
               >
                 <img
-                  src={result.avatarDataUrl}
+                  src={imageSources[0]}
                   alt={`${result.displayName || platformName} avatar`}
                   className="avatar-frame"
                 />
                 <span className="avatar-zoom-badge" aria-hidden="true">
-                  <ZoomIn size={13} />
+                  {imageSources.length > 1 ? <span>{imageSources.length}</span> : <ZoomIn size={13} />}
                 </span>
               </button>
             ) : (
@@ -115,20 +150,43 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
             <div style={{ minWidth: 0 }}>
               <h3 className="profile-name">{result.displayName || 'Unnamed Account'}</h3>
 
-              {result.username &&
+              {primaryHandle &&
                 (platform === 'telegram' ? (
                   <a
-                    href={`https://t.me/${result.username}`}
+                    href={`https://t.me/${primaryHandle}`}
                     target="_blank"
                     rel="noreferrer"
                     className="profile-handle"
                   >
-                    @{result.username}
+                    @{primaryHandle}
                     <ExternalLink size={13} aria-hidden="true" />
                   </a>
                 ) : (
-                  <span className="profile-handle">@{result.username}</span>
+                  <span className="profile-handle">@{primaryHandle}</span>
                 ))}
+
+              {extraHandles.length > 0 && (
+                <div className="profile-handles-extra">
+                  {extraHandles.map((handle) =>
+                    platform === 'telegram' ? (
+                      <a
+                        key={handle}
+                        href={`https://t.me/${handle}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="profile-handle"
+                      >
+                        @{handle}
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <span key={handle} className="profile-handle">
+                        @{handle}
+                      </span>
+                    )
+                  )}
+                </div>
+              )}
 
               <div className="badge-strip">
                 {result.isVerified && <span className="mini-badge">Verified</span>}
@@ -179,6 +237,27 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
               </div>
             )}
 
+            {result.birthday && (
+              <div className="details-row">
+                <dt>Birthday</dt>
+                <dd>{result.birthday}</dd>
+              </div>
+            )}
+
+            {result.commonChatsCount ? (
+              <div className="details-row">
+                <dt>Common chats</dt>
+                <dd>{result.commonChatsCount}</dd>
+              </div>
+            ) : null}
+
+            {(result.extraDetails ?? []).map((detail) => (
+              <div className="details-row" key={`${detail.label}-${detail.value}`}>
+                <dt>{detail.label}</dt>
+                <dd>{detail.value}</dd>
+              </div>
+            ))}
+
             {result.businessDetails?.category && (
               <div className="details-row">
                 <dt>Business Category</dt>
@@ -216,6 +295,16 @@ export function ResultCard({ platform, loading, result, onInspectAvatar }: Resul
               </div>
             )}
           </dl>
+
+          <div className="profile-actions">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleShare()}>
+              <Share2 size={15} aria-hidden="true" />
+              Share profile
+            </button>
+            <span className="field-hint" role="status">
+              {shareFeedback}
+            </span>
+          </div>
         </>
       ) : (
         <div

@@ -21,6 +21,8 @@ The app embeds `nodejs-mobile` (`libnode.so`) and bundles the Express + WebSocke
   - **Telegram:** MTProto login via phone + OTP (+ optional 2FA cloud password) or QR code.
   - **WhatsApp:** Multi-device linking with **either a phone number + 8-digit code** (no second screen required — the right choice on a phone) **or a QR code**.
 - **Real-time lookup & streaming:** queries the connected platforms in parallel and streams profile cards over WebSocket.
+- **Full profiles, not just the latest photo:** Telegram's whole profile-photo gallery is fetched alongside every public handle, birthday, common-chat count and status WhatsApp/Telegram expose.
+- **Pinch-to-zoom photo viewer:** zoom and pan with touch gestures, swipe between photos, download to the device, or share photos and profile summaries through the system share sheet.
 - **Zero target persistence:** looked-up numbers, avatars and profile attributes are held in memory for display only.
 - **Account safety controls:** a 3 s cooldown between lookups (per workspace) to protect your accounts from messenger-side flood restrictions. There is **no daily lookup cap**.
 - **Clean contact & session cleanup:** temporary Telegram contacts are removed right after a lookup; **Disconnect** logs out and wipes the local session.

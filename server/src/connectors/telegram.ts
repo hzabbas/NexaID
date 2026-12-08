@@ -5,9 +5,15 @@ import QRCode from 'qrcode';
 import { Api, TelegramClient } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { config } from '../config.js';
+import { withTimeout } from '../lib/async.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
 import { maskPhone } from '../security/workspace.js';
 import type { ConnectorState, LookupProfile, ProviderConnector } from './types.js';
+
+/** Profile media is helpful, not essential: keep lookups fast and the response bounded. */
+const MAX_PROFILE_PHOTOS = 4;
+const MAX_PROFILE_PHOTO_BYTES = 4 * 1024 * 1024;
+const PROFILE_PHOTO_TIMEOUT_MS = 8_000;
 
 export interface TelegramStartPhoneOptions {
   phone: string;
@@ -479,52 +485,71 @@ export class TelegramConnector implements ProviderConnector {
         ).catch(() => undefined);
       }
 
-      let bio: string | undefined;
+      const inputUser = new Api.InputUser({
+        userId: user.id,
+        accessHash: user.accessHash ?? bigInt.zero,
+      });
+
+      let userFull: Api.UserFull | undefined;
+      let fullUsers: Api.TypeUser[] = [];
       try {
-        const fullUser = await this.client.invoke(
-          new Api.users.GetFullUser({
-            id: new Api.InputUser({
-              userId: user.id,
-              accessHash: user.accessHash ?? bigInt.zero,
-            }),
-          })
-        );
-        bio = fullUser.fullUser.about || undefined;
+        const full = await this.client.invoke(new Api.users.GetFullUser({ id: inputUser }));
+        userFull = full.fullUser instanceof Api.UserFull ? full.fullUser : undefined;
+        fullUsers = full.users;
       } catch {
-        // Bio retrieval is optional and may fail for restricted entities
+        // Full profile retrieval is optional and may fail for restricted entities
       }
 
-      let avatarDataUrl: string | undefined;
-      try {
-        let photoResult = await this.client.downloadProfilePhoto(user, { isBig: true });
-        if (!Buffer.isBuffer(photoResult) || photoResult.length === 0) {
-          photoResult = await this.client.downloadProfilePhoto(user, { isBig: false });
-        }
-        if (Buffer.isBuffer(photoResult) && photoResult.length > 0) {
-          avatarDataUrl = `data:image/jpeg;base64,${photoResult.toString('base64')}`;
-        }
-      } catch {
-        // Ignore avatar download errors if photo is unavailable
-      }
+      // The entity returned by `importContacts` can carry the *temporary contact name* we sent
+      // ("NexaID Lookup"). `GetFullUser` returns the authoritative user entity, so prefer it.
+      const authoritativeUser = fullUsers.find(
+        (entity): entity is Api.User =>
+          entity instanceof Api.User && entity.id.toString() === user.id.toString()
+      );
+      const profile = authoritativeUser ?? user;
+      const placeholderName = profile.firstName === 'NexaID' && profile.lastName === 'Lookup';
+      const usernames = collectUsernames(profile);
+      const nameParts = [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim();
+      const displayName =
+        (!placeholderName && nameParts) ||
+        (usernames[0] ? `@${usernames[0]}` : undefined) ||
+        'Telegram User';
 
-      const displayName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || undefined;
+      const avatarDataUrls = await this.downloadProfilePhotos(profile, inputUser, userFull);
+
+      const birthday = formatBirthday(userFull?.birthday);
+      const extraDetails: Array<{ label: string; value: string }> = [];
+      if (userFull?.commonChatsCount) {
+        extraDetails.push({ label: 'Common chats', value: String(userFull.commonChatsCount) });
+      }
+      if (avatarDataUrls.length > 1) {
+        extraDetails.push({ label: 'Profile photos', value: String(avatarDataUrls.length) });
+      }
+      if (profile.restricted) extraDetails.push({ label: 'Restricted', value: 'Yes' });
+      if (profile.scam) extraDetails.push({ label: 'Flagged', value: 'Scam' });
+      if (profile.fake) extraDetails.push({ label: 'Flagged', value: 'Fake account' });
 
       return {
         platform: 'telegram',
         found: true,
         status: 'found',
-        displayName: displayName ?? (user.username ? `@${user.username}` : 'Telegram User'),
-        firstName: user.firstName || undefined,
-        lastName: user.lastName || undefined,
-        username: user.username || undefined,
-        userId: user.id.toString(),
-        bio,
-        avatarDataUrl,
-        phone: user.phone ? `+${user.phone}` : phone.e164,
-        lastSeen: formatTelegramStatus(user.status),
-        isBot: Boolean(user.bot),
-        isVerified: Boolean(user.verified),
-        isPremium: Boolean(user.premium),
+        displayName,
+        firstName: placeholderName ? undefined : profile.firstName || undefined,
+        lastName: placeholderName ? undefined : profile.lastName || undefined,
+        username: usernames[0],
+        usernames: usernames.length > 1 ? usernames : undefined,
+        userId: profile.id.toString(),
+        bio: userFull?.about || undefined,
+        avatarDataUrl: avatarDataUrls[0],
+        avatarDataUrls: avatarDataUrls.length ? avatarDataUrls : undefined,
+        phone: profile.phone ? `+${profile.phone}` : phone.e164,
+        lastSeen: formatTelegramStatus(profile.status),
+        isBot: Boolean(profile.bot),
+        isVerified: Boolean(profile.verified),
+        isPremium: Boolean(profile.premium),
+        birthday,
+        commonChatsCount: userFull?.commonChatsCount || undefined,
+        extraDetails: extraDetails.length ? extraDetails : undefined,
         fetchedAt,
       };
     } catch (err) {
@@ -537,6 +562,88 @@ export class TelegramConnector implements ProviderConnector {
         fetchedAt,
       };
     }
+  }
+
+  /**
+   * Downloads every profile photo Telegram exposes for the user (current photo first, then the
+   * gallery), bounded in count, size and time so a lookup stays fast on a mobile connection.
+   */
+  private async downloadProfilePhotos(
+    user: Api.User,
+    inputUser: Api.InputUser,
+    userFull: Api.UserFull | undefined
+  ): Promise<string[]> {
+    const client = this.client;
+    if (!client) return [];
+
+    const dataUrls: string[] = [];
+    const seen = new Set<string>();
+
+    const addPhoto = async (photo: Api.TypePhoto | undefined): Promise<void> => {
+      if (!(photo instanceof Api.Photo)) return;
+      const key = photo.id.toString();
+      if (seen.has(key) || dataUrls.length >= MAX_PROFILE_PHOTOS) return;
+      seen.add(key);
+      try {
+        // The runtime accepts Api.Photo here even though the public type only lists media.
+        const data = await withTimeout(
+          client.downloadMedia(photo as unknown as Api.TypeMessageMedia, {}),
+          PROFILE_PHOTO_TIMEOUT_MS,
+          'Telegram profile photo download'
+        );
+        if (
+          typeof data !== 'string' &&
+          data &&
+          data.length > 0 &&
+          data.length <= MAX_PROFILE_PHOTO_BYTES
+        ) {
+          dataUrls.push(`data:image/jpeg;base64,${data.toString('base64')}`);
+        }
+      } catch {
+        // Skip a photo that cannot be downloaded; the rest of the profile is still returned.
+      }
+    };
+
+    await addPhoto(userFull?.profilePhoto);
+    if (dataUrls.length === 0) {
+      // Older servers may not include the current photo in the full user object.
+      try {
+        const fallback = await withTimeout(
+          client.downloadProfilePhoto(user, { isBig: true }),
+          PROFILE_PHOTO_TIMEOUT_MS,
+          'Telegram profile photo download'
+        );
+        if (
+          Buffer.isBuffer(fallback) &&
+          fallback.length > 0 &&
+          fallback.length <= MAX_PROFILE_PHOTO_BYTES
+        ) {
+          dataUrls.push(`data:image/jpeg;base64,${fallback.toString('base64')}`);
+        }
+      } catch {
+        // No accessible photo
+      }
+    }
+
+    try {
+      const gallery = await client.invoke(
+        new Api.photos.GetUserPhotos({
+          userId: inputUser,
+          offset: 0,
+          maxId: bigInt.zero,
+          limit: MAX_PROFILE_PHOTOS * 2,
+        })
+      );
+      const photos = (gallery as { photos?: Api.TypePhoto[] }).photos ?? [];
+      for (const photo of photos) {
+        if (dataUrls.length >= MAX_PROFILE_PHOTOS) break;
+        await addPhoto(photo);
+      }
+    } catch {
+      // The photo gallery is private or unavailable; the current photo is enough.
+    }
+
+    return dataUrls.slice(0, MAX_PROFILE_PHOTOS);
   }
 
   async disconnect(): Promise<void> {
@@ -568,6 +675,40 @@ export class TelegramConnector implements ProviderConnector {
       // A transport that is already gone is fine on shutdown
     }
   }
+}
+
+/** Primary username plus every other active public handle. */
+function collectUsernames(user: Api.User): string[] {
+  const names = new Set<string>();
+  const primary = user.username?.trim();
+  if (primary) names.add(primary);
+  for (const entry of user.usernames ?? []) {
+    if (entry instanceof Api.Username && entry.active !== false && entry.username) {
+      names.add(entry.username);
+    }
+  }
+  return [...names];
+}
+
+/** Formats a Telegram birthday without Intl (the embedded Android engine has no ICU). */
+function formatBirthday(birthday: Api.TypeBirthday | undefined): string | undefined {
+  if (!(birthday instanceof Api.Birthday)) return undefined;
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  const month = months[birthday.month - 1] ?? String(birthday.month);
+  return `${month} ${birthday.day}${birthday.year ? ` ${birthday.year}` : ''}`;
 }
 
 function formatTelegramStatus(status: Api.TypeUserStatus | undefined): string | undefined {

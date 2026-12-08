@@ -68,7 +68,10 @@ export interface LookupProfile {
   username?: string;
   userId?: string;
   bio?: string;
+  /** Primary profile image (kept for clients that only render one). */
   avatarDataUrl?: string;
+  /** Every profile image that could be fetched, primary first. */
+  avatarDataUrls?: string[];
   phone?: string;
   lastSeen?: string;
   isBot?: boolean;
@@ -81,6 +84,12 @@ export interface LookupProfile {
     website?: string;
     address?: string;
   };
+  /** All public handles (Telegram can expose several usernames). */
+  usernames?: string[];
+  birthday?: string;
+  commonChatsCount?: number;
+  /** Platform-specific facts that do not deserve a dedicated field. */
+  extraDetails?: Array<{ label: string; value: string }>;
   note?: string;
   fetchedAt: string;
 }
