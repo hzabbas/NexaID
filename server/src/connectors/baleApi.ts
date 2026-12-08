@@ -13,6 +13,7 @@ import { ProtoReader, ProtoWriter, readText } from './baleProto.js';
 export const BALE_SERVICES = {
   AUTH: 'bale.auth.v1.Auth',
   USERS: 'bale.users.v1.Users',
+  FILES: 'ai.bale.server.Files',
 } as const;
 
 const DEFAULT_API_BASE = 'https://next-ws.bale.ai';
@@ -52,6 +53,20 @@ export interface BalePeer {
   type?: number | undefined;
 }
 
+/** A file handle Bale uses for downloads (FileInfo in the web client). */
+export interface BaleFileInfo {
+  fileId: string;
+  accessHash: string;
+  fileStorageVersion?: string | undefined;
+}
+
+/** The current profile photo, with the largest available image size. */
+export interface BaleAvatar {
+  file: BaleFileInfo;
+  width?: number | undefined;
+  height?: number | undefined;
+}
+
 export interface BaleUser {
   id: string;
   accessHash?: string | undefined;
@@ -60,6 +75,7 @@ export interface BaleUser {
   username?: string | undefined;
   isBot?: boolean | undefined;
   isDeleted?: boolean | undefined;
+  avatar?: BaleAvatar | undefined;
 }
 
 export interface BaleFullUser {
@@ -67,6 +83,7 @@ export interface BaleFullUser {
   about?: string | undefined;
   isBlocked?: boolean | undefined;
   isContact?: boolean | undefined;
+  avatar?: BaleAvatar | undefined;
 }
 
 export interface BaleAuthResult {
@@ -75,6 +92,29 @@ export interface BaleAuthResult {
   name?: string | undefined;
   username?: string | undefined;
   jwt?: string | undefined;
+}
+
+/**
+ * Avatar is `{ 1 smallImage, 2 largeImage, 3 fullImage, 4 id, 5 date }` and each image is
+ * `{ 1 fileLocation (FileInfo), 2 width, 3 height, 4 fileSize }`. The largest image wins.
+ */
+function parseAvatar(avatar: ProtoReader | undefined): BaleAvatar | undefined {
+  if (!avatar) return undefined;
+  const image = avatar.message(3) ?? avatar.message(2) ?? avatar.message(1);
+  if (!image) return undefined;
+  const file = image.message(1);
+  const fileId = file?.int(1);
+  const accessHash = file?.int(2);
+  if (!fileId || !accessHash) return undefined;
+  return {
+    file: {
+      fileId,
+      accessHash,
+      fileStorageVersion: file?.message(3)?.int(1),
+    },
+    width: image.number(2),
+    height: image.number(3),
+  };
 }
 
 function frame(payload: Buffer): Buffer {
@@ -328,6 +368,7 @@ export class BaleApi {
         isBot: user.bool(7),
         username: readText(user, 9),
         isDeleted: user.bool(16),
+        avatar: parseAvatar(user.message(6)),
       }));
   }
 
@@ -345,6 +386,24 @@ export class BaleApi {
         about: readText(user, 3),
         isBlocked: user.bool(8),
         isContact: user.bool(13),
+        avatar: parseAvatar(user.message(6)),
       }));
+  }
+
+  /** Resolves a Bale file handle to a signed download URL on the file gateway. */
+  async getFileUrl(file: BaleFileInfo, signal?: AbortSignal): Promise<string> {
+    const fileInfo = new ProtoWriter().int(1, file.fileId).int(2, file.accessHash);
+    if (file.fileStorageVersion) {
+      fileInfo.message(3, new ProtoWriter().int(1, file.fileStorageVersion));
+    }
+    const response = await this.call(
+      BALE_SERVICES.FILES,
+      'GetNasimFileUrl',
+      new ProtoWriter().message(1, fileInfo).finish(),
+      { signal }
+    );
+    const url = new ProtoReader(response).message(1)?.string(2);
+    if (!url) throw new BaleApiError('Bale returned no download URL for the profile photo.');
+    return url;
   }
 }

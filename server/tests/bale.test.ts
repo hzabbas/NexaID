@@ -29,6 +29,10 @@ type Handler = (req: ProtoReader) => MockReply;
 
 const handlers = new Map<string, Handler>();
 const requests: Array<{ key: string; body: Buffer; headers: http.IncomingHttpHeaders }> = [];
+const AVATAR_BYTES = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+]);
+let avatarCookie: string | undefined;
 
 const server = http.createServer(async (req, res) => {
   const chunks: Buffer[] = [];
@@ -36,6 +40,14 @@ const server = http.createServer(async (req, res) => {
   const body = Buffer.concat(chunks);
   const key = (req.url ?? '').replace(/^\//, '');
   requests.push({ key, body, headers: req.headers });
+
+  // The file gateway is a different host in production, so the session cookie must not leak.
+  if (key === 'avatar') {
+    avatarCookie = req.headers.cookie;
+    res.writeHead(200, { 'content-type': 'image/jpeg' });
+    res.end(AVATAR_BYTES);
+    return;
+  }
 
   if (body.length < 5) {
     res.writeHead(400);
@@ -115,12 +127,26 @@ function installDefaultHandlers(): void {
   handlers.set('bale.users.v1.Users/LoadUsers', (req) => {
     const peer = req.message(1);
     assert.equal(peer?.int(1), '42');
+    const avatar = new ProtoWriter()
+      .message(3, new ProtoWriter().message(1, new ProtoWriter().int(1, '9001').int(2, '9002')).int(2, 320).int(3, 320));
     const user = new ProtoWriter()
       .int(1, '42')
       .int(2, '777')
       .message(3, stringValue('Test User'))
+      .message(6, avatar)
       .message(9, stringValue('testuser'));
     return { data: new ProtoWriter().message(1, user).finish() };
+  });
+
+  handlers.set('ai.bale.server.Files/GetNasimFileUrl', (req) => {
+    const file = req.message(1);
+    assert.equal(file?.int(1), '9001');
+    assert.equal(file?.int(2), '9002');
+    const fileUrl = new ProtoWriter()
+      .int(1, '9001')
+      .string(2, `${process.env.BALE_API_BASE}/avatar`)
+      .finish();
+    return { data: new ProtoWriter().message(1, fileUrl).finish() };
   });
 
   handlers.set('bale.users.v1.Users/LoadFullUsers', (req) => {
@@ -206,6 +232,13 @@ test('Bale connector links an account, looks up a profile and restores the sessi
   assert.equal(result.userId, '42');
   assert.equal(result.bio, 'Public bio');
   assert.ok((result.extraDetails ?? []).some((detail) => detail.label === 'In your contacts'));
+  assert.ok(result.avatarDataUrl?.startsWith('data:image/jpeg;base64,'));
+  assert.equal(result.avatarDataUrls?.length, 1);
+  assert.deepEqual(
+    Buffer.from(result.avatarDataUrl!.split(',')[1], 'base64'),
+    AVATAR_BYTES
+  );
+  assert.equal(avatarCookie, undefined, 'the session cookie must not go to the file gateway');
 
   // The authenticated calls carry the session cookie, and it is the encrypted-on-disk JWT.
   const authenticated = requests.filter((request) =>

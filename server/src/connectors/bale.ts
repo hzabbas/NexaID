@@ -13,13 +13,19 @@ import { randomUUID } from 'node:crypto';
 import { config } from '../config.js';
 import type { NormalizedPhone } from '../phone/normalize.js';
 import { maskPhone } from '../security/workspace.js';
-import { BaleApi, BaleApiError, type BaleAuthResult } from './baleApi.js';
+import {
+  BaleApi,
+  BaleApiError,
+  type BaleAuthResult,
+  type BaleAvatar,
+} from './baleApi.js';
 import { BaleSessionStore, jwtExpiry, type StoredBaleSession } from './baleSession.js';
 import type { ConnectorState, LookupProfile, ProviderConnector } from './types.js';
 
 type StateListener = (state: ConnectorState) => void;
 
 const LOOKUP_TIMEOUT_MS = 25_000;
+const MAX_AVATAR_BYTES = 4 * 1024 * 1024;
 const MAX_CODE_ATTEMPTS = 3;
 const AUTH_WINDOW_MS = 2 * 60_000;
 /** Token bucket around every Bale RPC: 8 requests burst, 2/s sustained. */
@@ -37,6 +43,26 @@ interface PendingAuth {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Bale's file gateway does not always send a usable content-type, so sniff the magic bytes. */
+function sniffImageMime(buf: Buffer): string {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (
+    buf.length >= 8 &&
+    buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return 'image/png';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buf.length >= 6 && buf.toString('ascii', 0, 3) === 'GIF') return 'image/gif';
+  return 'image/jpeg';
+}
 
 /** Keeps full phone numbers and long digit runs out of logs and user-facing errors. */
 function redact(value: unknown): string {
@@ -413,6 +439,7 @@ export class BaleConnector implements ProviderConnector {
       const [user] = await api.loadUsers([peer.id], signal);
       await this.acquireRateSlot();
       const [full] = await api.loadFullUsers([peer.id], signal);
+      const avatarDataUrl = await this.fetchAvatar(api, user?.avatar ?? full?.avatar, signal);
 
       const username = user?.username?.replace(/^@/, '') || undefined;
       const displayName =
@@ -435,6 +462,8 @@ export class BaleConnector implements ProviderConnector {
         username,
         userId: peer.id,
         bio: full?.about || undefined,
+        avatarDataUrl,
+        avatarDataUrls: avatarDataUrl ? [avatarDataUrl] : undefined,
         phone: phone.e164,
         isBot: Boolean(user?.isBot),
         extraDetails: extraDetails.length ? extraDetails : undefined,
@@ -456,6 +485,30 @@ export class BaleConnector implements ProviderConnector {
         note: message,
         fetchedAt,
       };
+    }
+  }
+
+  /**
+   * Downloads the current profile photo through the signed file URL. Bounded in size and
+   * optional: a missing or broken photo must never fail the profile lookup itself.
+   */
+  private async fetchAvatar(
+    api: BaleApi,
+    avatar: BaleAvatar | undefined,
+    signal: AbortSignal
+  ): Promise<string | undefined> {
+    if (!avatar) return undefined;
+    try {
+      const url = await api.getFileUrl(avatar.file, signal);
+      const response = await fetch(url, { signal });
+      if (!response.ok) return undefined;
+      const declared = Number(response.headers.get('content-length') ?? 0);
+      if (declared > MAX_AVATAR_BYTES) return undefined;
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (!buffer.length || buffer.length > MAX_AVATAR_BYTES) return undefined;
+      return `data:${sniffImageMime(buffer)};base64,${buffer.toString('base64')}`;
+    } catch {
+      return undefined;
     }
   }
 
